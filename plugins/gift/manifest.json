@@ -11,6 +11,7 @@
       "params": [
         { "name": "user_ids", "label": "用户 UID", "required": true, "description": "多个 UID 用逗号分隔，最多 10 个" },
         { "name": "site_id", "label": "站点", "description": "EU 或 BYBIT" },
+        { "name": "distribute_logic", "label": "发放逻辑", "description": "birthday、upgrade 或 welcome" },
         { "name": "job_name", "label": "任务名称" },
         { "name": "remark", "label": "申请原因" }
       ]

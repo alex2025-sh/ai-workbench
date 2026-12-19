@@ -1,5 +1,5 @@
 // 礼物申请表单。字段对应 VipOps 的 New Gift Distribution：
-// Job Name、Distribution Type、Gift Set、Expire Type、Distribution Date、User Id、Remark，另加站点（决定套组列表）。
+// Job Name、Distribution Type、Gift Set、Expire Type、Distribute Logic、Distribution Date、User Id、Remark，另加站点（决定套组列表）。
 // RM 填写、RM 修改重提、COE 审批时修改用的是同一个表单。
 import { useQuery } from '@tanstack/react-query';
 import { DatePicker, Form, Input, InputNumber, Radio, Select, Tag, Tooltip, type FormInstance } from 'antd';
@@ -12,6 +12,7 @@ export interface GiftData {
   site_id: string;
   gift_set_id: string;
   gift_set_name: string;
+  distribute_logic: string;
   user_ids: string[];
   distribution_date: number;
   expire_type: 1 | 2;
@@ -25,6 +26,7 @@ export interface FormValues {
   job_name?: string;
   site_id?: string;
   gift_set_id?: string;
+  distribute_logic?: string;
   user_ids?: string;
   distribution_date?: Dayjs;
   expire_type?: 1 | 2;
@@ -45,6 +47,7 @@ export const toInput = (v: FormValues) => ({
   job_name: v.job_name,
   site_id: v.site_id,
   gift_set_id: v.gift_set_id,
+  distribute_logic: v.distribute_logic,
   user_ids: splitUids(v.user_ids),
   distribution_date: v.distribution_date?.valueOf(),
   expire_type: v.expire_type,
@@ -56,6 +59,7 @@ const splitUids = (s = '') => s.split(/[\s,，;]+/).filter(Boolean);
 
 interface Options {
   sites: string[];
+  logics: { value: string; label: string }[];
   gift_sets: { id: string; name: string }[];
 }
 
@@ -125,6 +129,9 @@ export function GiftForm(props: {
           <DatePicker showTime style={{ width: 240 }} />
         </Form.Item>
       )}
+      <Form.Item name="distribute_logic" label={label('distribute_logic', '发放逻辑')} tooltip="Distribute Logic" rules={[{ required: true, message: '请选择发放逻辑' }]}>
+        <Select placeholder="请选择" disabled={lock('distribute_logic')} options={options.data?.logics ?? []} />
+      </Form.Item>
       <Form.Item name="distribution_date" label="计划发放时间" rules={[{ required: true, message: '请选择计划发放时间' }, {
         validator: (_, v?: Dayjs) => (!v || v.isAfter(dayjs()) ? Promise.resolve() : Promise.reject(new Error('计划发放时间已过，请重新选择'))),
       }]}>

@@ -59,7 +59,7 @@ func (f *flow) find(user, typ string) *pb.TaskSummary {
 }
 
 func (f *flow) form(over map[string]any) map[string]any {
-	m := map[string]any{"job_name": "关怀礼", "gift_set_id": "000123", "distribution_date": f.env.Now().Add(time.Hour).UnixMilli(),
+	m := map[string]any{"job_name": "关怀礼", "gift_set_id": "000123", "distribute_logic": "birthday", "distribution_date": f.env.Now().Add(time.Hour).UnixMilli(),
 		"expire_type": 2, "expire_days": 7, "remark": "净提现关怀"}
 	for k, v := range over {
 		m[k] = v
@@ -166,6 +166,11 @@ func TestGiftFullFlow(t *testing.T) {
 	}
 	if v.Phase != pb.Phase_PHASE_IN_PROGRESS || v.Status != "pending_review" || !slices.Equal(v.AllowedActions, []string{"gift.withdraw"}) {
 		t.Fatalf("after submit: %v", v)
+	}
+
+	// 发放逻辑只能是三种之一
+	if r, err := f.invoke(alice, f.req("gift.submit", f.task, nil, f.form(map[string]any{"distribute_logic": "other"}), "")); err != nil || r.Message != "请选择发放逻辑" {
+		t.Fatalf("unknown distribute logic: %v %v", r, err)
 	}
 
 	// 没认领不能审批；认领后可以

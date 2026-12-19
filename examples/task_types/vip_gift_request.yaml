@@ -15,6 +15,7 @@ fields:
   - { name: uids, label: 用户 UID }
   - { name: site_id, label: 站点 }
   - { name: gift_set_name, label: 礼物套组 }
+  - { name: distribute_logic, label: 发放逻辑 }
   - { name: distribution_date, label: 计划发放时间, type: datetime }
   - { name: remark, label: 申请原因 }
 

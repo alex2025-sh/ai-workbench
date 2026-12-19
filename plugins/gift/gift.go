@@ -34,6 +34,25 @@ const (
 // Sites 是目前有礼物的站点。
 var Sites = []string{"EU", "BYBIT"}
 
+// Option 是一个固定选项。
+type Option struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+// Logics 是 Distribute Logic 的全部取值。建单接口目前没有对应字段：只保存在申请单里供审批与查询，不传给 VipOps。
+// 业务方加了字段后在 Dispatch 里补一行映射即可。
+var Logics = []Option{{"birthday", "Birthday Gift"}, {"upgrade", "Upgrade Gift"}, {"welcome", "Welcome Gift"}}
+
+func logicLabel(v string) string {
+	for _, o := range Logics {
+		if o.Value == v {
+			return o.Label
+		}
+	}
+	return ""
+}
+
 // New 创建插件。conn 指向 VipOps。
 func New(conn grpc.ClientConnInterface) plugin.Plugin {
 	c := &connector{api: pb.NewVipOpsServiceClient(conn)}
@@ -48,6 +67,7 @@ type fields struct {
 	SiteID           string   `json:"site_id"`
 	GiftSetID        string   `json:"gift_set_id"`
 	GiftSetName      string   `json:"gift_set_name"` // 服务端按套组列表填写，不接受前端传值
+	DistributeLogic  string   `json:"distribute_logic"`
 	UserIDs          []string `json:"user_ids"`
 	DistributionDate int64    `json:"distribution_date"`
 	ExpireType       int32    `json:"expire_type"`
@@ -91,6 +111,8 @@ func (c *connector) Prepare(ctx context.Context, form plugin.Form, now time.Time
 		return nil, plugin.Invalidf("站点只能是 %s", strings.Join(Sites, " 或 "))
 	case f.GiftSetID == "":
 		return nil, plugin.Invalidf("请选择礼物套组")
+	case logicLabel(f.DistributeLogic) == "":
+		return nil, plugin.Invalidf("请选择发放逻辑")
 	case len(f.UserIDs) == 0 || len(f.UserIDs) > maxUsers:
 		return nil, plugin.Invalidf("请填写 1–%d 个 UID", maxUsers)
 	case f.Remark == "":
@@ -143,7 +165,7 @@ func (c *connector) Prepare(ctx context.Context, form plugin.Form, now time.Time
 func (c *connector) TaskFields(r plugin.Request) map[string]any {
 	f, _ := decode(r.Form)
 	return map[string]any{"request_id": r.ID, "applicant": r.OwnerID, "job_name": f.JobName, "uids": strings.Join(f.UserIDs, "、"),
-		"site_id": f.SiteID, "gift_set_name": f.GiftSetName, "distribution_date": strconv.FormatInt(f.DistributionDate, 10), "remark": f.Remark}
+		"site_id": f.SiteID, "gift_set_name": f.GiftSetName, "distribute_logic": logicLabel(f.DistributeLogic), "distribution_date": strconv.FormatInt(f.DistributionDate, 10), "remark": f.Remark}
 }
 
 // Dispatch 实现 plugin.Requester。申请单号就是 VipOps 的幂等键。
@@ -244,12 +266,12 @@ type GiftSet struct {
 	Name string `json:"name"`
 }
 
-// Read 实现 plugin.Reader：gift.options 返回站点与该站点的套组。
+// Read 实现 plugin.Reader：gift.options 返回站点、发放逻辑与该站点的套组。
 func (c *connector) Read(ctx context.Context, action string, in plugin.Form) (any, error) {
 	if action != "gift.options" {
 		return nil, fmt.Errorf("gift: unknown action %s", action)
 	}
-	out := map[string]any{"sites": Sites, "gift_sets": []GiftSet{}}
+	out := map[string]any{"sites": Sites, "gift_sets": []GiftSet{}, "logics": Logics}
 	site, _ := in["site_id"].(string)
 	if site == "" {
 		return out, nil

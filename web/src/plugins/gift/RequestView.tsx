@@ -16,7 +16,8 @@ interface Data {
 
 const phaseColor: Record<Phase, string> = { IN_PROGRESS: 'processing', REJECTED: 'error', SUCCEEDED: 'success', PARTIAL: 'warning', FAILED: 'error', CANCELED: 'default' };
 const fmt = (ms?: number | string) => (ms ? dayjs(Number(ms)).format('YYYY-MM-DD HH:mm:ss') : '—');
-const fieldNames: Record<string, string> = { job_name: '任务名称', site_id: '站点', gift_set_id: '礼物套组', user_ids: '用户 UID', distribution_date: '计划发放时间', expire_type: '过期方式', expire_at: '过期时间', expire_days: '有效天数', remark: '申请原因' };
+const logicLabel: Record<string, string> = { birthday: 'Birthday Gift', upgrade: 'Upgrade Gift', welcome: 'Welcome Gift' };
+const fieldNames: Record<string, string> = { job_name: '任务名称', site_id: '站点', gift_set_id: '礼物套组', distribute_logic: '发放逻辑', user_ids: '用户 UID', distribution_date: '计划发放时间', expire_type: '过期方式', expire_at: '过期时间', expire_days: '有效天数', remark: '申请原因' };
 
 export default function RequestView({ action, taskId, object, visible, services }: PluginProps) {
   const [ref, setRef] = useState<ObjectRef | undefined>(object);
@@ -135,6 +136,7 @@ function Request({ obj, services, onAgain }: { obj: ObjectView<Data>; services: 
             { key: 'n', label: '任务名称', children: d.form.job_name },
             { key: 's', label: '站点', children: d.form.site_id },
             { key: 'g', label: '礼物套组', children: `${d.form.gift_set_name}（${d.form.gift_set_id}）` },
+            { key: 'l', label: '发放逻辑', children: logicLabel[d.form.distribute_logic] ?? d.form.distribute_logic },
             { key: 'u', label: '用户 UID', children: d.form.user_ids.join('、') },
             { key: 'd', label: '计划发放时间', children: fmt(d.form.distribution_date) },
             { key: 'e', label: '过期', children: d.form.expire_type === 2 ? `发放后 ${d.form.expire_days} 天` : fmt(d.form.expire_at) },

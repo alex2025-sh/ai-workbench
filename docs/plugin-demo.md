@@ -68,7 +68,7 @@ web/src/plugins/    前端插件：每个目录一个，index.ts 登记
 | 用户 UID | `user_id` | 1–10 个 |
 | 申请原因 | `remark` | |
 
-后台页面上的 `Distribute Logic` 在建单接口里没有对应字段，没有放进表单。
+发放逻辑（Distribute Logic）必填，取值 Birthday Gift / Upgrade Gift / Welcome Gift。建单接口目前没有对应字段，所以只保存在申请单里供审批和查询，**不会传给 VipOps**；业务方加字段后在 `gift.go` 的 `Dispatch` 里补映射。
 
 ## demo 没有做的
 
