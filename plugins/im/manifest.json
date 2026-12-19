@@ -1,0 +1,13 @@
+{
+  "key": "im",
+  "version": "1.0.0",
+  "name": "VIP IM",
+  "description": "打开与客户的会话，把选中的消息带进 AI 会话。收发消息由 IM 自己的 SDK 完成。",
+  "views": { "chat": { "title": "VIP IM" } },
+  "actions": [
+    {
+      "key": "im.open", "label": "打开 IM", "risk": "read", "expose": ["task"], "handler": "ui:open", "view": "chat",
+      "params": [{ "name": "uid", "label": "用户 UID", "required": true }]
+    }
+  ]
+}

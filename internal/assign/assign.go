@@ -1,8 +1,9 @@
 // Package assign 求值节点的分配器：任务进入节点时交给谁。
 //
-// 一期支持三种分配器（tasktype.Assignee.Kind）：
+// 支持四种分配器（tasktype.Assignee.Kind）：
 //   - relation：按业务关系找到一个人（如 VIP → RM），查不到时交给配置的兜底人；
 //   - pool：从配置的一批人中按策略选一个（目前只有 random）；
+//   - field：业务字段里直接写着处理人（如申请人），为空时交给兜底人；
 //   - claim：不指定人，任务进入「待认领」并通知到 Lark 群，由打开链接的人自己认领（Target.Assignee 为空）。
 //
 // 扩展点：
@@ -60,6 +61,7 @@ func New(rel Relations, pickers ...Picker) *Service {
 	}
 	s.Register(pool)
 	s.Register(ClaimResolver{})
+	s.Register(FieldResolver{})
 	return s
 }
 
@@ -146,6 +148,20 @@ func (ClaimResolver) Kind() string { return tasktype.AssigneeClaim }
 // Resolve 实现 Resolver。
 func (ClaimResolver) Resolve(context.Context, tasktype.Assignee, tasktype.Values) (Target, error) {
 	return Target{By: tasktype.AssigneeClaim}, nil
+}
+
+// FieldResolver：处理人就写在业务字段里（如申请单的申请人），为空时交给兜底人。
+type FieldResolver struct{}
+
+// Kind 实现 Resolver。
+func (FieldResolver) Kind() string { return tasktype.AssigneeField }
+
+// Resolve 实现 Resolver。
+func (FieldResolver) Resolve(_ context.Context, a tasktype.Assignee, vals tasktype.Values) (Target, error) {
+	if v, ok := vals[a.Field]; ok && v != nil && fmt.Sprint(v) != "" {
+		return Target{Assignee: fmt.Sprint(v), By: "field"}, nil
+	}
+	return Target{Assignee: a.Fallback, By: "fallback"}, nil
 }
 
 // WithKey 把任务的去重 key 放进分配器可见的字段（按 key 选人的策略会用到），不写进任务。

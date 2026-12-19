@@ -201,3 +201,39 @@ func TestTransitions(t *testing.T) {
 		})
 	}
 }
+
+// 插件动作推动任务：留下、前进、退回、完结；只有处理人能推动，单据自身触发的除外。
+func TestApplyPlugin(t *testing.T) {
+	def := &tasktype.TaskType{Key: "t", Nodes: []tasktype.Node{
+		{ID: "rm", Assignee: tasktype.Assignee{Kind: tasktype.AssigneeField, Field: "who"}, Lark: true},
+		{ID: "coe", Assignee: tasktype.Assignee{Kind: tasktype.AssigneeClaim, Chat: "oc"}},
+	}}
+	now := time.Now()
+	at := func(node, who string) *Task { return &Task{NodeID: node, AssigneeID: who, Status: TaskStatusPending} }
+	ev := func(move, actor string) Event {
+		return Event{Kind: EvPlugin, Move: move, Actor: actor, Now: now, Target: assign.Target{Assignee: "rm1"}}
+	}
+	if r, err := Apply(def, at("coe", "c"), ev(tasktype.MoveBack, "c")); err != nil || r.Task.NodeID != "rm" || r.Task.AssigneeID != "rm1" || len(r.Notify) != 1 {
+		t.Fatalf("back: %+v %v", r, err)
+	}
+	if r, err := Apply(def, at("rm", "rm1"), ev(tasktype.MoveNext, "rm1")); err != nil || r.Task.NodeID != "coe" || r.Task.Status != TaskStatusUnassigned {
+		t.Fatalf("next: %+v %v", r, err)
+	}
+	if r, err := Apply(def, at("coe", "c"), ev(tasktype.MoveClose, "c")); err != nil || r.Task.Resolution != ResolutionHandled {
+		t.Fatalf("close: %+v %v", r, err)
+	}
+	if r, err := Apply(def, at("rm", "rm1"), ev(tasktype.MoveStay, "rm1")); err != nil || r.Task.Status != TaskStatusProcessing {
+		t.Fatalf("stay: %+v %v", r, err)
+	}
+	if _, err := Apply(def, at("coe", "c"), ev(tasktype.MoveClose, "x")); err != ErrForbidden {
+		t.Fatalf("someone else: %v", err)
+	}
+	if _, err := Apply(def, at("rm", "rm1"), ev(tasktype.MoveBack, "rm1")); err == nil {
+		t.Fatal("went back from the first node")
+	}
+	sys := ev(tasktype.MoveClose, "rm1")
+	sys.System = true
+	if r, err := Apply(def, at("coe", "c"), sys); err != nil || r.Task.Resolution != ResolutionAutoClosed {
+		t.Fatalf("withdraw: %+v %v", r, err)
+	}
+}

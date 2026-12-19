@@ -7,7 +7,9 @@ import { useEffect, useState } from 'react';
 import { catalogApi } from '../../api/services';
 import type { ActionKey, Issue, TaskTypeBody, TTAssignee, TTNode } from '../../api/types';
 import { ChainCanvas } from '../ChainCanvas';
-import { actionHelp, actionLabel, allActions, assigneeText, issuesAt, IssueList } from './shared';
+import { useHost } from '../../plugin-host/PluginHost';
+import { PluginConfig } from './PluginConfig';
+import { actionHelp, actionLabel, allActions, assigneeText, issuesAt, IssueList, pluginChain } from './shared';
 
 const snoozeChoices = ['30m', '1h', '2h', '4h', '1d', '3d', '7d'];
 const snoozeText = (d: string) => d.replace('m', ' 分钟').replace('h', ' 小时').replace('d', ' 天');
@@ -25,6 +27,8 @@ const emptyAssignee = (kind: TTAssignee['kind'], relations: string[]): TTAssigne
     ? { kind, relation: relations[0] ?? '', field: '', fallback: '' }
     : kind === 'claim'
       ? { kind, chat: '', remind_after: '2h' }
+      : kind === 'field'
+        ? { kind, field: '', fallback: '' }
       : { kind, users: [], strategy: 'random' };
 
 const remindChoices = ['', '30m', '1h', '2h', '4h', '1d'];
@@ -38,6 +42,7 @@ const emailLike = /^[^\s@]+@[^\s@]+$/;
 export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBody) => void; issues: Issue[]; selected?: string; onSelect?: (id?: string) => void }) {
   const { body, onChange } = props;
   const ro = !onChange;
+  const { manifests } = useHost();
   const [relations, setRelations] = useState<string[]>([]);
   const [sel, setSel] = useState<string | undefined>(props.selected ?? (ro ? undefined : body.nodes[0]?.id));
   useEffect(() => setSel((s) => props.selected ?? s), [props.selected]);
@@ -89,6 +94,7 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
         name: n.name,
         assignee: assigneeText(body, n.assignee),
         actions: n.actions,
+        ...pluginChain(n, manifests),
         lark: n.lark,
         issue: issuesAt(props.issues, `nodes.${i}`).length > 0,
       }))}
@@ -117,6 +123,9 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
                     <Tooltip key={a} title={a === 'link' ? n.link?.url : a === 'snooze' ? (n.snooze?.length ? n.snooze : ['1h', '4h', '1d']).map(snoozeText).join('、') : actionHelp[a]}>
                       <Tag>{a === 'link' ? n.link?.label : actionLabel[a]}</Tag>
                     </Tooltip>
+                  ))}
+                  {pluginChain(n, manifests).pluginActions.map((a) => (
+                    <Tag key={a} color="geekblue">{a}</Tag>
                   ))}
                 </Space>
               ),
@@ -155,6 +164,7 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
                   onChange={(e) => update({ assignee: emptyAssignee(e.target.value, relations) })}
                   options={[
                     { value: 'relation', label: '按业务关系' },
+                    { value: 'field', label: '字段里的人' },
                     { value: 'pool', label: '一批人中随机' },
                     { value: 'claim', label: '群里认领' },
                   ]}
@@ -175,6 +185,15 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
                     help={a!.fallback && !emailLike.test(a!.fallback) ? '请填写邮箱' : undefined}
                     style={{ marginBottom: 12, width: 260 }}
                   >
+                    <Input value={a!.fallback} onChange={(e) => update({ assignee: { ...a!, fallback: e.target.value.trim() } })} placeholder="lead@example.com" />
+                  </Form.Item>
+                </Space>
+              ) : a!.kind === 'field' ? (
+                <Space wrap align="start">
+                  <Form.Item label="写着处理人的字段" tooltip="如申请单的「申请人」，驳回后退回给他" style={{ marginBottom: 12, width: 200 }}>
+                    <Select value={a!.field || undefined} onChange={(v) => update({ assignee: { ...a!, field: v } })} options={fieldOptions} />
+                  </Form.Item>
+                  <Form.Item label="为空时交给" style={{ marginBottom: 12, width: 260 }}>
                     <Input value={a!.fallback} onChange={(e) => update({ assignee: { ...a!, fallback: e.target.value.trim() } })} placeholder="lead@example.com" />
                   </Form.Item>
                 </Space>
@@ -226,6 +245,9 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
                     );
                   })}
                 </Space>
+              </Form.Item>
+              <Form.Item label="插件" style={{ marginBottom: 12 }}>
+                <PluginConfig body={body} node={node} index={idx} issues={props.issues} onChange={(plugins) => update({ plugins })} />
               </Form.Item>
               {node.actions.includes('link') && (
                 <Space wrap align="start">

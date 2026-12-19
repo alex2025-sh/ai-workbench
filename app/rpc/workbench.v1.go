@@ -7,6 +7,7 @@ import (
 	"github.com/alex2025-sh/ai-workbench/app/rpc/internal/config"
 	catalogserviceServer "github.com/alex2025-sh/ai-workbench/app/rpc/internal/server/catalogservice"
 	ingestserviceServer "github.com/alex2025-sh/ai-workbench/app/rpc/internal/server/ingestservice"
+	pluginserviceServer "github.com/alex2025-sh/ai-workbench/app/rpc/internal/server/pluginservice"
 	taskserviceServer "github.com/alex2025-sh/ai-workbench/app/rpc/internal/server/taskservice"
 	tasktypeserviceServer "github.com/alex2025-sh/ai-workbench/app/rpc/internal/server/tasktypeservice"
 	"github.com/alex2025-sh/ai-workbench/app/rpc/internal/svc"
@@ -34,6 +35,7 @@ func main() {
 		pb.RegisterTaskTypeServiceServer(grpcServer, tasktypeserviceServer.NewTaskTypeServiceServer(ctx))
 		pb.RegisterTaskServiceServer(grpcServer, taskserviceServer.NewTaskServiceServer(ctx))
 		pb.RegisterCatalogServiceServer(grpcServer, catalogserviceServer.NewCatalogServiceServer(ctx))
+		pb.RegisterPluginServiceServer(grpcServer, pluginserviceServer.NewPluginServiceServer(ctx))
 		pb.RegisterIngestServiceServer(grpcServer, ingestserviceServer.NewIngestServiceServer(ctx))
 
 		if c.Mode == service.DevMode || c.Mode == service.TestMode {

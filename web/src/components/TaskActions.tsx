@@ -6,6 +6,7 @@
 // - 推迟：选择时长（节点配置的选项）；
 // - 升级：弹窗填写备注，显示升级到哪个节点；
 // - 业务链接：新窗口打开，不改变任务状态；
+// - 插件动作：在右侧扩展区打开，真正的提交在扩展区里进行；
 // - 转交：同一节点内交给另一个人，认领节点还可以放回待认领；必须写原因。
 import { DownOutlined, ExportOutlined, MoreOutlined } from '@ant-design/icons';
 import { App as AntApp, Button, Dropdown, Form, Input, Modal, Radio, Tooltip } from 'antd';
@@ -15,6 +16,7 @@ import { ApiError } from '../api/client';
 import { taskApi } from '../api/services';
 import type { ActionOption, TaskSummary } from '../api/types';
 import { fmtDuration } from '../format';
+import { useHost } from '../plugin-host/PluginHost';
 
 type Change = 'claimed' | 'started' | 'acted' | 'transferred';
 
@@ -40,6 +42,7 @@ export function TaskActions(props: {
 }) {
   const t = props.task;
   const { message } = AntApp.useApp();
+  const { openAction } = useHost();
   const [busy, setBusy] = useState<string>();
   const [escalate, setEscalate] = useState<ActionOption>();
   const [note, setNote] = useState('');
@@ -81,6 +84,9 @@ export function TaskActions(props: {
   }
   if (t.can_start) {
     ops.push({ key: 'start', label: '开始处理', primary: ops.length === 0, run: () => void exec('start', '开始处理', () => taskApi.start(t.id), 'started') });
+  }
+  for (const p of t.plugin_actions ?? []) {
+    ops.push({ key: p.action, label: p.label, primary: ops.length === 0, run: () => openAction(p.action, t.id, `任务 ${t.id}`) });
   }
   for (const o of t.actions ?? []) {
     switch (o.key) {

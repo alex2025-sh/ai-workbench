@@ -34,6 +34,8 @@ var (
 type Refs interface {
 	DatasourceExists(name string) bool
 	RelationExists(name string) bool
+	// PluginIssues 校验节点上引用的插件、动作与参数绑定。
+	PluginIssues(t *tasktype.TaskType) []tasktype.Issue
 }
 
 // Summary 是任务类型列表中的一行。
@@ -310,7 +312,7 @@ func (r *Registry) Validate(ctx context.Context, body json.RawMessage) (*tasktyp
 			issues = append(issues, tasktype.Issue{Path: fmt.Sprintf("nodes.%d.assignee.relation", i), Message: fmt.Sprintf("业务关系 %s 不存在", n.Assignee.Relation)})
 		}
 	}
-	return t, issues
+	return t, append(issues, r.Refs.PluginIssues(t)...)
 }
 
 // Publish 校验草稿并发布为新版本，删除草稿。SQL 来源在发布后立即参与调度。

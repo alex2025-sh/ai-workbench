@@ -1,0 +1,39 @@
+# VIP 大额净提现：业务方推送，提醒专属 RM 联系客户；RM 可以打开 IM 沟通，或为客户申请礼物。
+key: vip_large_withdraw
+namespace: cs_vip
+name: VIP 大额净提现
+description: VIP 客户出现大额净提现，提醒 RM 跟进。
+priority: P1
+
+source: { kind: api }
+
+fields:
+  - { name: uid, label: 用户 UID, pii: mask_middle }
+  - { name: site_id, label: 站点 }
+  - { name: vip_level, label: VIP 等级 }
+  - { name: net_withdraw, label: 近 24 小时净提现, type: money }
+  - { name: coin, label: 币种 }
+  - { name: detected_at, label: 发现时间, type: datetime }
+
+card:
+  title: "VIP 大额净提现 {net_withdraw} {coin}"
+  fields: [uid, vip_level, net_withdraw, detected_at]
+
+nodes:
+  - id: rm
+    name: RM 跟进
+    assignee: { kind: relation, relation: vip_rm, field: uid, fallback: lead@example.com }
+    actions: [close, no_response, snooze, transfer]
+    lark: true
+    plugins:
+      - plugin: gift
+        actions: [gift.submit]
+        bind:
+          user_ids: { from: field, value: uid }
+          site_id: { from: field, value: site_id }
+          job_name: { from: template, value: "VIP 关怀礼 {uid}", editable: true }
+          remark: { from: template, value: "客户近 24 小时净提现 {net_withdraw} {coin}，申请关怀礼", editable: true }
+      - plugin: im
+        actions: [im.open]
+        bind:
+          uid: { from: field, value: uid }

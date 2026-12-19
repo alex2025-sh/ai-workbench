@@ -1,5 +1,5 @@
 // 节点链画布：start → 人工节点 → end，从左到右。连线不能手画，由节点启用的动作生成：
-// escalate 连到下一个节点（上方），close / no_response 连到 end（下方汇成一条线）。
+// escalate 连到下一个节点，close / no_response 连到 end（下方汇成一条线）；插件动作按配置的走向连线，退回用虚线。
 // 配置页用它选择节点、添加节点；任务详情用它显示当前节点与走过的节点。
 import { PlusOutlined } from '@ant-design/icons';
 import { Handle, MarkerType, Position, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react';
@@ -12,6 +12,8 @@ export interface ChainNode {
   name: string;
   assignee: string; // 分配器的一行说明
   actions: string[];
+  pluginActions?: string[]; // 插件动作的显示名
+  moves?: { label: string; move: string }[]; // 插件动作让任务离开节点的走向：next / back / close
   lark?: boolean;
   issue?: boolean; // 配置有问题：红框
   state?: 'current' | 'visited' | 'future'; // 任务详情：当前、走过、未到
@@ -19,7 +21,7 @@ export interface ChainNode {
 
 const W = 210;
 const H = 96;
-const GAP = 70;
+const GAP = 110;
 const TERMINAL = 64;
 
 const actionText: Record<string, string> = { close: '已处理', no_response: '无需处理', snooze: '推迟', link: '链接', escalate: '升级', transfer: '转交' };
@@ -79,6 +81,8 @@ function ChainBox({ data }: NodeProps) {
       <Handle type="target" position={Position.Left} id="in" />
       <Handle type="source" position={Position.Right} id="next" />
       <Handle type="source" position={Position.Bottom} id="done" />
+      <Handle type="source" position={Position.Top} id="back" />
+      <Handle type="target" position={Position.Top} id="backIn" />
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
         <Typography.Text strong ellipsis style={{ maxWidth: 140 }}>
           {n.name || n.id}
@@ -96,6 +100,11 @@ function ChainBox({ data }: NodeProps) {
         {n.actions.map((a) => (
           <Tag key={a} style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '18px' }}>
             {actionText[a] ?? a}
+          </Tag>
+        ))}
+        {n.pluginActions?.map((a) => (
+          <Tag key={a} color="geekblue" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '18px' }}>
+            {a}
           </Tag>
         ))}
       </div>
@@ -139,11 +148,18 @@ export function ChainCanvas(props: {
     if (list.length > 0) out.push({ id: 'e-start', source: '__start', sourceHandle: 'next', target: list[0].id, targetHandle: 'in', markerEnd: arrow('#8c8c8c'), style: { stroke: '#8c8c8c' } });
     list.forEach((n, i) => {
       const next = list[i + 1];
-      if (next && n.actions.includes('escalate')) {
-        out.push({ id: `e-${n.id}-esc`, source: n.id, sourceHandle: 'next', target: next.id, targetHandle: 'in', label: '升级',
+      const prev = list[i - 1];
+      const by = (m: string) => (n.moves ?? []).filter((x) => x.move === m).map((x) => x.label);
+      const forward = [...(n.actions.includes('escalate') ? ['升级'] : []), ...by('next')];
+      if (next && forward.length > 0) {
+        out.push({ id: `e-${n.id}-esc`, source: n.id, sourceHandle: 'next', target: next.id, targetHandle: 'in', label: forward.join(' / '),
           markerEnd: arrow('#fa8c16'), style: { stroke: '#fa8c16' }, labelStyle: { fill: '#d46b08', fontSize: 12 } });
       }
-      const ends = n.actions.filter((a) => a === 'close' || a === 'no_response').map((a) => actionText[a]);
+      if (prev && by('back').length > 0) {
+        out.push({ id: `e-${n.id}-back`, source: n.id, sourceHandle: 'back', target: prev.id, targetHandle: 'backIn', type: 'smoothstep', label: by('back').join(' / '),
+          markerEnd: arrow('#cf1322'), style: { stroke: '#cf1322', strokeDasharray: '4 4' }, labelStyle: { fill: '#cf1322', fontSize: 12 } });
+      }
+      const ends = [...n.actions.filter((a) => a === 'close' || a === 'no_response').map((a) => actionText[a]), ...by('close')];
       if (ends.length > 0) {
         out.push({ id: `e-${n.id}-end`, source: n.id, sourceHandle: 'done', target: '__end', targetHandle: 'done', type: 'smoothstep',
           label: ends.join(' / '), markerEnd: arrow('#52c41a'), style: { stroke: '#52c41a' }, labelStyle: { fill: '#389e0d', fontSize: 12 },

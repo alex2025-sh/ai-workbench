@@ -65,34 +65,16 @@ type CreateCmd struct {
 	Key      string
 	Fields   json.RawMessage
 	SourceAt int64
-	Target   assign.Target // 第一个节点的处理人，调用方在事务外求好
+	Target   assign.Target // 进入节点的处理人，调用方在事务外求好
+	Node     string        // 起始节点，缺省为第一个节点
 }
 
 // Create 创建任务。同一任务类型同一 key 已有跟踪中的任务时返回 created=false。
 func (s *Store) Create(ctx context.Context, cmd CreateCmd) (*Task, bool, error) {
-	def, err := s.Defs.Load(ctx, cmd.TaskType, cmd.Version)
-	if err != nil {
-		return nil, false, err
-	}
-	res, err := Apply(def, &Task{TaskType: cmd.TaskType, TypeVersion: cmd.Version, BizKey: cmd.Key, Fields: cmd.Fields, SourceAt: cmd.SourceAt},
-		Event{Kind: EvCreate, Now: s.Now(), Target: cmd.Target})
-	if err != nil {
-		return nil, false, err
-	}
-	t := res.Task
+	var t *Task
 	var kick []uint64
-	err = s.conn.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
-		row := toRow(t)
-		r, err := s.tasks.WithSession(session).Insert(ctx, row)
-		if err != nil {
-			return err
-		}
-		id, err := r.LastInsertId()
-		if err != nil {
-			return err
-		}
-		t.ID = id
-		kick, err = s.record(ctx, session, def, nil, t, EvCreate, "", res)
+	err := s.conn.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) (err error) {
+		t, kick, err = s.CreateTx(ctx, session, cmd)
 		return err
 	})
 	if err != nil {
@@ -102,47 +84,75 @@ func (s *Store) Create(ctx context.Context, cmd CreateCmd) (*Task, bool, error) 
 		return nil, false, err
 	}
 	s.Notify.Kick(kick)
-	return &t, true, nil
+	return t, true, nil
+}
+
+// CreateTx 在调用方的事务里创建任务，返回提交后需要立即投递的 outbox id。
+func (s *Store) CreateTx(ctx context.Context, session sqlx.Session, cmd CreateCmd) (*Task, []uint64, error) {
+	def, err := s.Defs.Load(ctx, cmd.TaskType, cmd.Version)
+	if err != nil {
+		return nil, nil, err
+	}
+	res, err := Apply(def, &Task{TaskType: cmd.TaskType, TypeVersion: cmd.Version, BizKey: cmd.Key, Fields: cmd.Fields, SourceAt: cmd.SourceAt},
+		Event{Kind: EvCreate, Now: s.Now(), Target: cmd.Target, ExpectNode: cmd.Node})
+	if err != nil {
+		return nil, nil, err
+	}
+	t := res.Task
+	r, err := s.tasks.WithSession(session).Insert(ctx, toRow(t))
+	if err != nil {
+		return nil, nil, err
+	}
+	if t.ID, err = r.LastInsertId(); err != nil {
+		return nil, nil, err
+	}
+	kick, err := s.record(ctx, session, def, nil, t, EvCreate, "", res)
+	return &t, kick, err
 }
 
 // Do 对任务应用一次事件：锁任务行 → Apply → 写回，提交后投递通知。
 func (s *Store) Do(ctx context.Context, id int64, ev Event) (*Task, error) {
-	if ev.Now.IsZero() {
-		ev.Now = s.Now()
-	}
-	var out Task
+	var out *Task
 	var kick []uint64
-	err := s.conn.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
-		row, err := s.tasks.WithSession(session).FindOneForUpdate(ctx, uint64(id))
-		if errors.Is(err, model.ErrNotFound) {
-			return fmt.Errorf("%w: %d", ErrNotFound, id)
-		}
-		if err != nil {
-			return err
-		}
-		cur := fromRow(row)
-		def, err := s.Defs.Load(ctx, cur.TaskType, cur.TypeVersion)
-		if err != nil {
-			return err
-		}
-		res, err := Apply(def, &cur, ev)
-		if err != nil {
-			return err
-		}
-		next := toRow(res.Task)
-		next.Id = row.Id
-		if err := s.tasks.WithSession(session).Update(ctx, next); err != nil {
-			return err
-		}
-		out = res.Task
-		kick, err = s.record(ctx, session, def, &cur, res.Task, ev.Kind, ev.Actor, res)
+	err := s.conn.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) (err error) {
+		out, kick, err = s.DoTx(ctx, session, id, ev)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	s.Notify.Kick(kick)
-	return &out, nil
+	return out, nil
+}
+
+// DoTx 在调用方的事务里应用一次事件，返回提交后需要立即投递的 outbox id。
+func (s *Store) DoTx(ctx context.Context, session sqlx.Session, id int64, ev Event) (*Task, []uint64, error) {
+	if ev.Now.IsZero() {
+		ev.Now = s.Now()
+	}
+	row, err := s.tasks.WithSession(session).FindOneForUpdate(ctx, uint64(id))
+	if errors.Is(err, model.ErrNotFound) {
+		return nil, nil, fmt.Errorf("%w: %d", ErrNotFound, id)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	cur := fromRow(row)
+	def, err := s.Defs.Load(ctx, cur.TaskType, cur.TypeVersion)
+	if err != nil {
+		return nil, nil, err
+	}
+	res, err := Apply(def, &cur, ev)
+	if err != nil {
+		return nil, nil, err
+	}
+	next := toRow(res.Task)
+	next.Id = row.Id
+	if err := s.tasks.WithSession(session).Update(ctx, next); err != nil {
+		return nil, nil, err
+	}
+	kick, err := s.record(ctx, session, def, &cur, res.Task, ev.Kind, ev.Actor, res)
+	return &res.Task, kick, err
 }
 
 // record 在事务内写历史、经手人与 outbox，返回需要立即投递的 outbox id。

@@ -30,6 +30,7 @@ const (
 	EvRemind   EventKind = "reminded"    // 待认领超过 remind_after，再提醒一次群
 	EvGone     EventKind = "gone"        // 数据源里的 key 消失
 	EvPriority EventKind = "priority"    // 调整优先级
+	EvPlugin   EventKind = "plugin"      // 插件动作完成：按节点配置留下、前进、退回或完结
 )
 
 // Event 是一次状态转移的输入。需要 IO 的部分（下一个节点的处理人）由调用方事先求好放进来，
@@ -45,6 +46,11 @@ type Event struct {
 	Assignee   string        // EvTransfer：新处理人；为空表示放回待认领（只限认领节点）
 	Priority   TaskPriority  // EvPriority
 	Admin      bool          // 操作人有 task.admin 权限
+	Move       string        // EvPlugin：任务走向，tasktype.Move*
+	System     bool          // EvPlugin：由单据本身触发（如申请人撤回），不要求操作人是当前处理人
+	Label      string        // EvPlugin：动作的显示名，写进历史
+	Object     string        // EvPlugin：关联的单据号，写进历史
+	Fields     []byte        // EvPlugin：非空时刷新业务字段（单据内容被修改）
 	ExpectNode string        // 非空时要求任务仍在该节点（escalate 的处理人是按这个节点的下一个求出来的）
 }
 
@@ -137,6 +143,52 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 			res.Detail["to_node"] = next.ID
 		}
 
+	case EvPlugin:
+		// 动作是否启用、单据状态是否允许由 internal/plugin 判断；这里只管「谁能推动任务」和「任务去哪」。
+		if !ev.System && (cur.AssigneeID == "" || cur.AssigneeID != ev.Actor) {
+			return Result{}, ErrForbidden
+		}
+		if !ev.System {
+			res.Participant = ev.Actor
+		}
+		res.Detail["action"], res.Detail["label"], res.Detail["move"] = ev.Action, ev.Label, ev.Move
+		if ev.Object != "" {
+			res.Detail["object"] = ev.Object
+		}
+		if ev.Note != "" {
+			res.Detail["note"] = ev.Note
+		}
+		if len(ev.Fields) > 0 {
+			cur.Fields = ev.Fields
+		}
+		switch ev.Move {
+		case tasktype.MoveStay, "":
+			if cur.Status == TaskStatusPending && !ev.System {
+				cur.Status = TaskStatusProcessing
+			}
+		case tasktype.MoveClose:
+			r := ResolutionHandled
+			if ev.System {
+				r = ResolutionAutoClosed
+			}
+			closeTask(&cur, r, ev.Now)
+		case tasktype.MoveNext, tasktype.MoveBack:
+			to, ok := def.Next(node.ID)
+			if ev.Move == tasktype.MoveBack {
+				to, ok = def.Prev(node.ID)
+			}
+			if !ok {
+				return Result{}, fmt.Errorf("%w: node %s has no %s node", ErrState, node.ID, ev.Move)
+			}
+			if ev.Target.Assignee == "" && !to.Claim() {
+				return Result{}, fmt.Errorf("%w: nobody to assign to", ErrState)
+			}
+			res.Notify = enter(&cur, to, ev.Target, ev.Now, res.Detail)
+			res.Detail["to_node"] = to.ID
+		default:
+			return Result{}, fmt.Errorf("task: unknown move %q", ev.Move)
+		}
+
 	case EvWake:
 		if cur.Status != TaskStatusSnoozed || cur.SnoozeUntil == nil || ev.Now.Before(*cur.SnoozeUntil) {
 			return Result{}, fmt.Errorf("%w: not due", ErrState)
@@ -210,14 +262,22 @@ func create(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 	if t == nil || len(def.Nodes) == 0 {
 		return Result{}, fmt.Errorf("task: create needs a task and at least one node")
 	}
-	if ev.Target.Assignee == "" && !def.Nodes[0].Claim() {
+	start := def.Nodes[0]
+	if ev.ExpectNode != "" { // 从指定节点开始，如审批流程直接进入审批节点
+		n, _, ok := def.Node(ev.ExpectNode)
+		if !ok {
+			return Result{}, fmt.Errorf("task: node %q not in %s", ev.ExpectNode, def.Key)
+		}
+		start = n
+	}
+	if ev.Target.Assignee == "" && !start.Claim() {
 		return Result{}, fmt.Errorf("%w: nobody to assign to", ErrState)
 	}
 	cur := *t
 	cur.Tracked = true
 	cur.Priority = TaskPriority(def.PriorityValue())
 	res := Result{Detail: map[string]any{}}
-	res.Notify = enter(&cur, def.Nodes[0], ev.Target, ev.Now, res.Detail)
+	res.Notify = enter(&cur, start, ev.Target, ev.Now, res.Detail)
 	cur.Version = 1
 	res.Task = cur
 	return res, nil

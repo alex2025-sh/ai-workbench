@@ -296,12 +296,20 @@
           "type": "boolean",
           "default": false,
           "description": "分配到人、转交、推迟到期时私聊处理人；认领节点进入时总是发到群。"
+        },
+        "plugins": {
+          "type": "array",
+          "maxItems": 8,
+          "description": "节点上启用的插件动作。",
+          "items": {
+            "$ref": "#/$defs/node_plugin"
+          }
         }
       }
     },
     "assignee": {
       "type": "object",
-      "description": "节点的分配器：relation、pool 进入节点时直接分配给一个人；claim 通知到 Lark 群，任何人打开链接后认领。",
+      "description": "节点的分配器：relation、pool、field 进入节点时直接分配给一个人；claim 通知到 Lark 群，任何人打开链接后认领。",
       "required": [
         "kind"
       ],
@@ -310,7 +318,8 @@
           "enum": [
             "relation",
             "pool",
-            "claim"
+            "claim",
+            "field"
           ]
         }
       },
@@ -414,8 +423,102 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "field"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "field",
+              "fallback"
+            ],
+            "properties": {
+              "kind": true,
+              "field": {
+                "$ref": "#/$defs/id",
+                "description": "写着处理人的业务字段，如 applicant。"
+              },
+              "fallback": {
+                "type": "string",
+                "minLength": 1,
+                "description": "字段为空时的兜底人。"
+              }
+            }
+          }
         }
       ]
+    },
+    "node_plugin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plugin",
+        "actions"
+      ],
+      "properties": {
+        "plugin": {
+          "$ref": "#/$defs/id",
+          "description": "插件标识，如 gift。"
+        },
+        "actions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+          },
+          "description": "开放的动作，如 gift.submit。"
+        },
+        "bind": {
+          "type": "object",
+          "description": "动作参数 → 取值来源；在服务端取值，缺省只读。",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from"
+            ],
+            "properties": {
+              "from": {
+                "enum": [
+                  "field",
+                  "const",
+                  "user",
+                  "template"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "maxLength": 1000
+              },
+              "editable": {
+                "type": "boolean",
+                "default": false
+              }
+            }
+          }
+        },
+        "on": {
+          "type": "object",
+          "description": "动作结果 → 任务走向，缺省 stay。",
+          "additionalProperties": {
+            "enum": [
+              "stay",
+              "next",
+              "back",
+              "close"
+            ]
+          }
+        }
+      }
     }
   }
 }

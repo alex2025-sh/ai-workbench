@@ -6,3 +6,6 @@ ops@example.com: [task.admin, task_type.publish]
 lead@example.com: [task.admin]
 reviewer.dave@example.com: []
 reviewer.erin@example.com: []
+# COE：在 COE 审核群里认领礼物申请
+coe.frank@example.com: []
+coe.grace@example.com: []

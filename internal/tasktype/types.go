@@ -102,6 +102,62 @@ type Node struct {
 	Link     *Link    `json:"link,omitempty"`   // 启用 link 时必填
 	Snooze   []string `json:"snooze,omitempty"` // 可选的推迟时长，缺省为 DefaultSnooze
 	Lark     bool     `json:"lark,omitempty"`   // 分配到人、转交、推迟到期时私聊处理人（认领节点进入时总是发群）
+
+	Plugins []NodePlugin `json:"plugins,omitempty"` // 节点上启用的插件动作
+}
+
+// NodePlugin 是节点上启用的一个插件：开放哪些动作、参数从哪里取、动作完成后任务怎么走。
+// 插件与动作是否存在由 internal/plugin 按清单校验，这里只管引用与节点链。
+type NodePlugin struct {
+	Plugin  string             `json:"plugin"`         // 插件标识，如 gift
+	Actions []string           `json:"actions"`        // 动作标识，如 gift.submit
+	Bind    map[string]Binding `json:"bind,omitempty"` // 动作参数 → 取值来源，取值在服务端进行
+	On      map[string]string  `json:"on,omitempty"`   // 动作结果 → 任务走向（Move*），缺省留在当前节点
+}
+
+// 参数的取值来源。
+const (
+	BindField    = "field"    // 任务业务字段，value 是字段名
+	BindConst    = "const"    // 固定值
+	BindUser     = "user"     // 当前操作人
+	BindTemplate = "template" // 文本模板，{字段名}
+)
+
+// Binding 是一个参数的取值方式。单向：只从任务流向插件。
+type Binding struct {
+	From     string `json:"from"`
+	Value    string `json:"value,omitempty"`
+	Editable bool   `json:"editable,omitempty"` // true：只作为默认值，用户可以改；缺省为只读，前端改了也不生效
+}
+
+// 插件动作完成后任务的走向。
+const (
+	MoveStay  = "stay"  // 留在当前节点
+	MoveNext  = "next"  // 进入下一个节点
+	MoveBack  = "back"  // 退回上一个节点
+	MoveClose = "close" // 任务完结
+)
+
+// PluginAction 报告节点是否启用了某个插件动作，并返回所属的插件配置。
+func (n Node) PluginAction(action string) (NodePlugin, bool) {
+	for _, p := range n.Plugins {
+		for _, a := range p.Actions {
+			if a == action {
+				return p, true
+			}
+		}
+	}
+	return NodePlugin{}, false
+}
+
+// UsesPlugin 报告节点是否启用了某个插件的任意动作。
+func (n Node) UsesPlugin(key string) bool {
+	for _, p := range n.Plugins {
+		if p.Plugin == key {
+			return true
+		}
+	}
+	return false
 }
 
 // DefaultSnooze 是节点没有配置推迟时长时的选项。
@@ -130,6 +186,7 @@ const (
 	AssigneeRelation = "relation" // 按业务关系找到一个人（如 VIP → RM），查不到时交给兜底人
 	AssigneePool     = "pool"     // 从一批人中按策略选一个
 	AssigneeClaim    = "claim"    // 通知到 Lark 群，打开链接的人自己认领（不限人员），先到先得
+	AssigneeField    = "field"    // 业务字段里直接写着处理人（如申请人），为空时交给兜底人
 )
 
 // 人员池的选择策略。
@@ -141,8 +198,8 @@ const (
 type Assignee struct {
 	Kind     string   `json:"kind"`
 	Relation string   `json:"relation,omitempty"` // relation：关系名，如 vip_rm
-	Field    string   `json:"field,omitempty"`    // relation：主体字段，如 uid
-	Fallback string   `json:"fallback,omitempty"` // relation：查不到时的兜底人
+	Field    string   `json:"field,omitempty"`    // relation：主体字段，如 uid；field：写着处理人的字段
+	Fallback string   `json:"fallback,omitempty"` // relation、field：查不到时的兜底人
 	Users    []string `json:"users,omitempty"`    // pool：候选人
 	Strategy string   `json:"strategy,omitempty"` // pool：选择策略，缺省 random
 	Chat     string   `json:"chat,omitempty"`     // claim：Lark 群 chat_id
@@ -176,6 +233,15 @@ func (t *TaskType) Next(id string) (Node, bool) {
 		return Node{}, false
 	}
 	return t.Nodes[i+1], true
+}
+
+// Prev 返回 id 之前的节点。
+func (t *TaskType) Prev(id string) (Node, bool) {
+	_, i, ok := t.Node(id)
+	if !ok || i < 1 {
+		return Node{}, false
+	}
+	return t.Nodes[i-1], true
 }
 
 // Field 按名字返回字段定义。

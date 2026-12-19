@@ -1,0 +1,42 @@
+{
+  "key": "gift",
+  "version": "1.0.0",
+  "name": "VIP 礼物",
+  "description": "RM 申请礼物，COE 审批通过后由 Bywork 在 VipOps 建单并跟踪发放结果。",
+  "views": { "request": { "title": "礼物申请" } },
+  "actions": [
+    {
+      "key": "gift.submit", "label": "申请礼物", "risk": "commit", "expose": ["task", "panel"],
+      "handler": "request:submit", "view": "request", "outcome": "submitted",
+      "params": [
+        { "name": "user_ids", "label": "用户 UID", "required": true, "description": "多个 UID 用逗号分隔，最多 10 个" },
+        { "name": "site_id", "label": "站点", "description": "EU 或 BYBIT" },
+        { "name": "job_name", "label": "任务名称" },
+        { "name": "remark", "label": "申请原因" }
+      ]
+    },
+    { "key": "gift.review", "label": "审批", "risk": "read", "expose": ["task"], "handler": "request:view", "view": "request" },
+    { "key": "gift.approve", "label": "通过", "risk": "commit", "expose": ["panel"], "handler": "request:approve", "view": "request", "outcome": "approved" },
+    { "key": "gift.reject", "label": "驳回", "risk": "commit", "expose": ["panel"], "handler": "request:reject", "view": "request", "outcome": "rejected" },
+    { "key": "gift.resubmit", "label": "修改重提", "risk": "commit", "expose": ["task", "panel"], "handler": "request:resubmit", "view": "request", "outcome": "submitted" },
+    { "key": "gift.withdraw", "label": "撤回", "risk": "commit", "expose": ["panel"], "handler": "request:withdraw", "view": "request" },
+    { "key": "gift.options", "label": "表单选项", "risk": "read", "expose": ["panel"], "handler": "connector:read" }
+  ],
+  "object": {
+    "type": "gift_request",
+    "name": "礼物申请",
+    "id_prefix": "GR",
+    "flow": { "task_type": "vip_gift_request", "start": "coe" },
+    "statuses": {
+      "pending_review": { "label": "待 COE 审批", "phase": "IN_PROGRESS" },
+      "rejected": { "label": "已驳回", "phase": "REJECTED" },
+      "dispatching": { "label": "建单中", "phase": "IN_PROGRESS" },
+      "dispatch_rejected": { "label": "建单被拒，待 COE 修改", "phase": "IN_PROGRESS" },
+      "scheduled": { "label": "等待发放", "phase": "IN_PROGRESS" },
+      "succeeded": { "label": "发放完成", "phase": "SUCCEEDED" },
+      "partial": { "label": "部分发放失败", "phase": "PARTIAL" },
+      "failed": { "label": "发放失败", "phase": "FAILED" },
+      "canceled": { "label": "已撤回", "phase": "CANCELED" }
+    }
+  }
+}

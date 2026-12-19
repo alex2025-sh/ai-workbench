@@ -66,6 +66,13 @@ export interface TaskSummary {
   can_claim: boolean; // 待认领，调用人可以认领
   can_transfer: boolean;
   claim_node: boolean; // 当前节点是认领节点：转交时可以放回待认领
+  plugin_actions: PluginAction[]; // 节点上启用、调用人可用的插件动作
+}
+
+export interface PluginAction {
+  plugin_key: string;
+  action: string;
+  label: string;
 }
 
 export interface TaskCount {
@@ -89,6 +96,8 @@ export interface NodeView {
   current: boolean;
   visited: boolean;
   actions: string[];
+  plugin_actions: string[];
+  moves: KV[]; // 插件动作名 → next / back / close
 }
 
 export interface HistoryItem {
@@ -178,10 +187,11 @@ export interface TTField {
 
 /**
  * 处理人：relation 按业务关系查人，查不到交给 fallback；pool 从 users 中按 strategy 选一人；
+ * field 直接取业务字段里写的人（如申请人），为空时交给 fallback；
  * claim 通知到 Lark 群 chat，任何人打开链接后认领，remind_after 后仍无人认领再提醒一次。
  */
 export interface TTAssignee {
-  kind: 'relation' | 'pool' | 'claim';
+  kind: 'relation' | 'pool' | 'claim' | 'field';
   relation?: string;
   field?: string;
   fallback?: string;
@@ -199,6 +209,25 @@ export interface TTNode {
   link?: { label: string; url: string };
   snooze?: string[];
   lark?: boolean;
+  plugins?: TTNodePlugin[];
+}
+
+export type BindFrom = 'field' | 'const' | 'user' | 'template';
+export type Move = 'stay' | 'next' | 'back' | 'close';
+
+/** 参数取值：服务端求值，缺省只读；editable 为 true 时只作为默认值。 */
+export interface TTBinding {
+  from: BindFrom;
+  value?: string;
+  editable?: boolean;
+}
+
+/** 节点上启用的插件：开放哪些动作、参数从哪里取、动作完成后任务怎么走。 */
+export interface TTNodePlugin {
+  plugin: string;
+  actions: string[];
+  bind?: Record<string, TTBinding>;
+  on?: Record<string, Move>;
 }
 
 export interface TaskTypeBody {
@@ -211,4 +240,48 @@ export interface TaskTypeBody {
   fields: TTField[];
   card: { title: string; fields?: string[] };
   nodes: TTNode[];
+}
+
+// ---- 插件
+
+/** 插件清单，与 internal/plugin.Manifest 一致。 */
+export interface Manifest {
+  key: string;
+  version: string;
+  name: string;
+  description?: string;
+  views: Record<string, { title: string }>;
+  actions: ManifestAction[];
+  object?: { type: string; name: string; statuses: Record<string, { label: string; phase: string }> };
+}
+
+export interface ManifestAction {
+  key: string;
+  label: string;
+  risk: 'read' | 'commit';
+  expose: ('task' | 'panel')[];
+  handler: string;
+  view?: string;
+  outcome?: string;
+  params?: { name: string; label: string; required?: boolean; description?: string }[];
+}
+
+export interface PbObjectView {
+  ref: { type: string; id: string };
+  plugin_key: string;
+  version: Int64;
+  revision: Int64;
+  phase: string; // PHASE_*
+  status: string;
+  status_label: string;
+  allowed_actions: string[];
+  data_json: Bytes;
+  updated_at: Int64;
+  created_at: Int64;
+  owner_id: string;
+  origin_task_id: Int64;
+  flow_task_id: Int64;
+  external_id: string;
+  last_error: string;
+  history: { action: string; label: string; actor: string; note: string; at: Int64 }[];
 }

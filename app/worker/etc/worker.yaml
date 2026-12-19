@@ -5,6 +5,8 @@ Datasources:
   appeal_ro: root:@tcp(127.0.0.1:3306)/biz_mock?charset=utf8mb4
 RelationsFile: deploy/mock/vip_rm.yaml
 WebBase: http://127.0.0.1:5173   # Lark 卡片「在工作台处理」的地址
+Plugins:
+  VipOps: 127.0.0.1:9190   # 礼物业务方；本地用 go run ./cmd/mockvipops
 
 Log:
   Encoding: plain

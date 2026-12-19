@@ -23,6 +23,7 @@ type (
 	ListTasksResp     = pb.ListTasksResp
 	NodeView          = pb.NodeView
 	PageReq           = pb.PageReq
+	PluginAction      = pb.PluginAction
 	TaskCount         = pb.TaskCount
 	TaskDetail        = pb.TaskDetail
 	TaskIdReq         = pb.TaskIdReq

@@ -10,15 +10,18 @@ import { Link, useParams } from 'react-router-dom';
 import { ApiError, decodeJson } from '../api/client';
 import { taskApi } from '../api/services';
 import type { HistoryItem, TaskDetail as Detail, TaskPriority } from '../api/types';
+import { AiSession } from '../components/AiSession';
 import { ChainCanvas } from '../components/ChainCanvas';
 import { TaskActions } from '../components/TaskActions';
 import { TaskCard } from '../components/TaskCard';
+import { TaskObjects } from '../components/TaskObjects';
 import { fmtTime, historyLabel, priorityColor, priorityLabel, resolutionLabel, taskStatusColor, taskStatusLabel } from '../format';
+import { useHost } from '../plugin-host/PluginHost';
 
 const priorities: TaskPriority[] = ['TASK_PRIORITY_P0', 'TASK_PRIORITY_P1', 'TASK_PRIORITY_P2', 'TASK_PRIORITY_P3'];
 
 // 进入节点时处理人是怎么选出来的（assign.Target.By）
-const assignedBy: Record<string, string> = { relation: '（业务关系）', fallback: '（业务关系查不到，兜底人）', random: '（随机）' };
+const assignedBy: Record<string, string> = { relation: '（业务关系）', fallback: '（业务关系查不到，兜底人）', random: '（随机）', field: '（按字段指定）' };
 
 function historyText(h: HistoryItem): string {
   const d = decodeJson<Record<string, unknown>>(h.detail_json) ?? {};
@@ -27,6 +30,7 @@ function historyText(h: HistoryItem): string {
   if (h.kind === 'escalate') parts.push(`离开「${h.node_name}」`);
   if (h.kind === 'transferred') parts.push(d.to ? `${d.from || '待认领'} → ${d.to}` : `${d.from}，放回待认领`);
   if (h.kind === 'priority') parts.push(`P${d.from} → P${d.to}`);
+  if (h.kind === 'plugin') parts[0] = `${d.label ?? d.action}${d.object ? ` ${d.object}` : ''}`;
   if (h.kind === 'created') parts.push(`进入「${h.node_name}」`);
   if (d.assignee) parts[parts.length - 1] += `，交给 ${d.assignee}${assignedBy[String(d.assigned_by)] ?? ''}`;
   else if (d.assigned_by === 'claim' && h.kind !== 'transferred') parts[parts.length - 1] += '，通知到群等待认领';
@@ -43,7 +47,8 @@ export default function TaskDetail() {
   const load = useCallback(() => {
     taskApi.get(id).then(setD, (e) => setError(e as Error));
   }, [id]);
-  useEffect(load, [load]);
+  const { changes, expanded } = useHost();
+  useEffect(load, [load, changes]);
 
   if (error) {
     const code = error instanceof ApiError ? error.code : '';
@@ -77,7 +82,7 @@ export default function TaskDetail() {
         />
       )}
       <Row gutter={[16, 16]}>
-        <Col xs={24} lg={16}>
+        <Col xs={24} lg={expanded ? 24 : 16}>
           <Space direction="vertical" size={16} style={{ width: '100%' }}>
             <TaskCard card={t.card} />
             <Card size="small" title="业务字段">
@@ -97,13 +102,15 @@ export default function TaskDetail() {
                   name: n.name,
                   assignee: n.assignee,
                   actions: n.actions,
+                  pluginActions: n.plugin_actions,
+                  moves: n.moves.map((m) => ({ label: m.label, move: m.value })),
                   state: n.current ? 'current' : n.visited ? 'visited' : 'future',
                 }))}
               />
             </Card>
           </Space>
         </Col>
-        <Col xs={24} lg={8}>
+        <Col xs={24} lg={expanded ? 24 : 8}>
           <Space direction="vertical" size={16} style={{ width: '100%' }}>
             <Card size="small" title="状态">
               <Descriptions
@@ -153,6 +160,8 @@ export default function TaskDetail() {
                 </Space>
               )}
             </Card>
+            <TaskObjects taskId={t.id} />
+            <AiSession taskId={t.id} />
             <Card size="small" title="处理历史">
               <Timeline
                 items={d.history.map((h) => ({

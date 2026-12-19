@@ -2,7 +2,9 @@ import { UserOutlined } from '@ant-design/icons';
 import { Alert, Grid, Layout, Menu, Select, Space, Tag, Typography } from 'antd';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useIdentity } from './identity';
+import { PluginHost } from './plugin-host/PluginHost';
 import MyTasks from './pages/MyTasks';
+import Requests from './pages/Requests';
 import TaskDetail from './pages/TaskDetail';
 import TaskTypeDetail from './pages/TaskTypeDetail';
 import TaskTypeEditor from './pages/TaskTypeEditor';
@@ -10,6 +12,7 @@ import TaskTypes from './pages/TaskTypes';
 
 const menu = [
   { key: '/tasks', label: '任务工作台' },
+  { key: '/requests', label: '我的申请' },
   { key: '/config/task-types', label: '任务类型' },
 ];
 
@@ -45,18 +48,22 @@ export default function App() {
           />
         </Space>
       </Layout.Header>
-      <Layout.Content style={{ padding: screens.md ? 24 : 12, maxWidth: 1400, width: '100%', margin: '0 auto' }}>
+      <Layout.Content style={{ padding: screens.md ? 24 : 12, maxWidth: 1680, width: '100%', margin: '0 auto' }}>
         {error && <Alert type="error" showIcon message={`无法读取开发身份（cmd/devgw 是否已启动？）：${error}`} style={{ marginBottom: 16 }} />}
-        {/* 切换身份后整页重新加载数据 */}
-        <Routes key={user}>
-          <Route path="/" element={<Navigate to="/tasks" replace />} />
-          <Route path="/tasks" element={<MyTasks />} />
-          <Route path="/tasks/:id" element={<TaskDetail />} />
-          <Route path="/config/task-types" element={<TaskTypes />} />
-          <Route path="/config/task-types/:key" element={<TaskTypeDetail />} />
-          <Route path="/config/task-types/:key/edit" element={<TaskTypeEditor />} />
-          <Route path="*" element={<Navigate to="/tasks" replace />} />
-        </Routes>
+        {/* 切换身份后整页重新加载数据，扩展区与缓存一起清空 */}
+        <PluginHost key={user} user={user}>
+          <Routes>
+            <Route path="/" element={<Navigate to="/tasks" replace />} />
+            <Route path="/tasks" element={<MyTasks />} />
+            <Route path="/tasks/:id" element={<TaskDetail />} />
+            <Route path="/requests" element={<Requests />} />
+            <Route path="/requests/:plugin/:id" element={<Requests />} />
+            <Route path="/config/task-types" element={<TaskTypes />} />
+            <Route path="/config/task-types/:key" element={<TaskTypeDetail />} />
+            <Route path="/config/task-types/:key/edit" element={<TaskTypeEditor />} />
+            <Route path="*" element={<Navigate to="/tasks" replace />} />
+          </Routes>
+        </PluginHost>
       </Layout.Content>
     </Layout>
   );

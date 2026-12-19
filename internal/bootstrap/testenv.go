@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -9,15 +10,24 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/test/bufconn"
+
 	"github.com/alex2025-sh/ai-workbench/internal/pkg/testdb"
 	"github.com/alex2025-sh/ai-workbench/internal/tasktype"
+	"github.com/alex2025-sh/ai-workbench/plugins/gift"
+	"github.com/alex2025-sh/ai-workbench/plugins/gift/mock"
+	"github.com/alex2025-sh/ai-workbench/plugins/gift/pb"
+	"github.com/alex2025-sh/ai-workbench/plugins/im"
 )
 
 // TestEnv 是端到端测试的环境：临时平台库、mock 业务库、三个 VIP 示例已发布、可拨动的时钟。
 type TestEnv struct {
 	*Services
-	Platform string // 平台库 DSN
-	Biz      string // 业务库 DSN
+	VipOps   *mock.Server // 内存版礼物业务方
+	Platform string       // 平台库 DSN
+	Biz      string       // 业务库 DSN
 	clock    struct {
 		sync.Mutex
 		now time.Time
@@ -49,15 +59,16 @@ func NewTestEnv(t *testing.T) *TestEnv {
 	t.Helper()
 	e := &TestEnv{Platform: testdb.New(t, "deploy/sql/*.sql"), Biz: testdb.New(t, "deploy/mock/appeal.sql")}
 	e.clock.now = time.Now().Truncate(time.Second)
+	e.VipOps = mock.New(e.Now, 0)
 	s, err := Build(Config{
 		DataSource: e.Platform, Datasources: map[string]string{"appeal_ro": e.Biz},
 		RelationsFile: RepoFile("deploy/mock/vip_rm.yaml"), PermissionsFile: RepoFile("deploy/mock/permissions.yaml"),
 		WebBase: "http://wb.local",
-	}, e.Now)
+	}, e.Now, gift.New(dial(t, e.VipOps)), im.New())
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Notify.Inline = true
+	s.Notify.Inline, s.Plugins.Inline = true, true
 	e.Services = s
 	files, _ := filepath.Glob(RepoFile("examples/task_types/*.yaml"))
 	for _, f := range files {
@@ -74,4 +85,21 @@ func NewTestEnv(t *testing.T) *TestEnv {
 		}
 	}
 	return e
+}
+
+// dial 在内存里启动模拟 VipOps，经过真实的 gRPC 编解码。
+func dial(t *testing.T, srv *mock.Server) grpc.ClientConnInterface {
+	t.Helper()
+	l := bufconn.Listen(1 << 20)
+	g := grpc.NewServer()
+	pb.RegisterVipOpsServiceServer(g, srv)
+	go func() { _ = g.Serve(l) }()
+	t.Cleanup(g.Stop)
+	conn, err := grpc.NewClient("passthrough:///vipops", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return l.DialContext(ctx) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
 }

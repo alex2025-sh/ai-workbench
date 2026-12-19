@@ -88,6 +88,25 @@ service IngestService {
   rpc Push(PushReq) returns (PushResp); // POST /byai_platform/api/v1/ingest/push
 }
 
+// 插件网关：所有插件共用这五个方法，接入新业务不加接口。
+// 动作统一从 InvokeAction 下行；结果写进插件单据，前端用 GetObject 读取（进行中时轮询）。
+service PluginService {
+  // 插件清单：动作、单据状态、可绑定的参数（Admin 配置页与扩展区共用）
+  rpc ListPlugins(Empty) returns (ListPluginsResp); // POST /byai_platform/api/v1/plugin/list
+
+  // 打开动作的界面：返回服务端求好的绑定值；任务已有单据时一并返回
+  rpc OpenAction(OpenActionReq) returns (OpenActionResp); // POST /byai_platform/api/v1/plugin/action/open
+
+  // 执行动作。写操作必须带 idem_key，重复提交返回同一张单据
+  rpc InvokeAction(InvokeActionReq) returns (InvokeActionResp); // POST /byai_platform/api/v1/plugin/action/invoke
+
+  // 查询单据
+  rpc GetObject(GetObjectReq) returns (ObjectView); // POST /byai_platform/api/v1/plugin/object/get
+
+  // 单据列表：我提交的、我审批过的，或某个任务关联的
+  rpc ListObjects(ListObjectsReq) returns (ListObjectsResp); // POST /byai_platform/api/v1/plugin/object/list
+}
+
 // ============================================================================
 // 公共
 
@@ -292,6 +311,14 @@ message TaskSummary {
   bool can_claim = 21;     // 待认领，调用人可以认领
   bool can_transfer = 22;  // 调用人可以转交
   bool claim_node = 23;    // 当前节点是认领节点：转交时可以放回待认领
+  repeated PluginAction plugin_actions = 24;  // 节点上启用、调用人可用的插件动作（点击后打开扩展区）
+}
+
+// 任务上的一个插件动作按钮
+message PluginAction {
+  string plugin_key = 1;
+  string action = 2;  // gift.submit
+  string label = 3;
 }
 
 message TaskCount {
@@ -326,10 +353,12 @@ message NodeView {
   bool current = 4;
   bool visited = 5;
   repeated string actions = 6;
+  repeated string plugin_actions = 7;  // 启用的插件动作的显示名
+  repeated KV moves = 8;               // 插件动作对应的任务走向：label = 动作名，value = next / back / close
 }
 
 message HistoryItem {
-  string kind = 1;  // created / claimed / started / close / no_response / snooze / escalate / transferred / woke / reminded / gone / priority
+  string kind = 1;  // created / claimed / started / close / no_response / snooze / escalate / transferred / woke / reminded / gone / priority / plugin
   string actor = 2;
   string node_id = 3;
   string node_name = 4;
@@ -383,4 +412,119 @@ message PushReq {
 
 message PushResp {
   bool changed = 1;  // 创建或关闭了任务
+}
+
+// ============================================================================
+// 插件
+
+message ListPluginsResp {
+  repeated bytes manifest_json = 1;  // 清单原文，结构见 internal/plugin.Manifest
+}
+
+// 动作从哪里发起
+message Origin {
+  int64 task_id = 1;
+  string node_id = 2;  // 调用人看到的节点；任务已离开该节点时拒绝
+}
+
+message ObjectRef {
+  string type = 1;  // gift_request
+  string id = 2;
+}
+
+// 由服务端绑定的参数
+message BoundField {
+  string name = 1;
+  string label = 2;
+  string display = 3;   // 只用于展示；提交时服务端重新取值，前端传什么都不会覆盖
+  bool editable = 4;    // true：只是默认值，用户可以改
+}
+
+message OpenActionReq {
+  Origin origin = 1;
+  string action = 2;
+  ObjectRef object = 3;
+}
+
+message OpenActionResp {
+  repeated BoundField bound = 1;
+  ObjectView object = 2;  // 任务关联的最新单据
+}
+
+message InvokeActionReq {
+  Origin origin = 1;
+  string action = 2;
+  bytes input_json = 3;       // 用户填写的部分
+  string idem_key = 4;        // 写操作必填
+  ObjectRef object = 5;       // 操作已有单据时必填
+  int64 expect_revision = 6;  // 调用人看到的表单版本；已被修改时拒绝
+}
+
+enum InvokeResult {
+  INVOKE_RESULT_UNSPECIFIED = 0;
+  INVOKE_RESULT_DONE = 1;
+  INVOKE_RESULT_ACCEPTED = 2;  // 已受理，由后台继续执行
+  INVOKE_RESULT_REJECTED = 3;  // 校验不通过或业务方拒绝，原因见 message
+}
+
+message InvokeActionResp {
+  InvokeResult result = 1;
+  ObjectView object = 2;
+  string message = 3;
+  bytes data_json = 4;  // 查询类动作的返回
+}
+
+// 平台统一的单据阶段。平台只认识阶段，业务状态只展示。
+enum Phase {
+  PHASE_UNSPECIFIED = 0;
+  PHASE_IN_PROGRESS = 1;
+  PHASE_REJECTED = 2;
+  PHASE_SUCCEEDED = 3;
+  PHASE_PARTIAL = 4;
+  PHASE_FAILED = 5;
+  PHASE_CANCELED = 6;
+}
+
+message ObjectView {
+  ObjectRef ref = 1;
+  string plugin_key = 2;
+  int64 version = 3;   // 任何变化都加一
+  int64 revision = 4;  // 表单内容的版本
+  Phase phase = 5;
+  string status = 6;
+  string status_label = 7;
+  repeated string allowed_actions = 8;  // 调用人现在可以执行的动作
+  bytes data_json = 9;                  // {form, locked, note, result}
+  int64 updated_at = 10;
+  int64 created_at = 11;
+  string owner_id = 12;
+  int64 origin_task_id = 13;
+  int64 flow_task_id = 14;
+  string external_id = 15;
+  string last_error = 16;               // 后台执行最近一次的错误，为空表示正常
+  repeated ObjectEvent history = 17;    // 只在 GetObject 与 OpenAction 返回
+}
+
+message ObjectEvent {
+  string action = 1;
+  string label = 2;
+  string actor = 3;
+  string note = 4;
+  int64 at = 5;
+}
+
+message GetObjectReq {
+  ObjectRef ref = 1;
+}
+
+message ListObjectsReq {
+  string scope = 1;  // mine（默认）/ reviewed / task
+  int64 task_id = 2;  // scope=task
+  string plugin_key = 3;
+  PageReq page = 4;
+}
+
+message ListObjectsResp {
+  repeated ObjectView items = 1;
+  string next_cursor = 2;
 }

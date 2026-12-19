@@ -14,6 +14,7 @@ import (
 	"github.com/alex2025-sh/ai-workbench/app/rpc/internal/identity"
 	"github.com/alex2025-sh/ai-workbench/app/rpc/internal/svc"
 	"github.com/alex2025-sh/ai-workbench/app/rpc/pb"
+	"github.com/alex2025-sh/ai-workbench/internal/plugin"
 	"github.com/alex2025-sh/ai-workbench/internal/registry"
 	"github.com/alex2025-sh/ai-workbench/internal/source"
 	"github.com/alex2025-sh/ai-workbench/internal/task"
@@ -30,7 +31,7 @@ func Err(err error) error {
 	}
 	code := codes.Internal
 	switch {
-	case errors.Is(err, task.ErrNotFound), errors.Is(err, registry.ErrNotFound), errors.Is(err, registry.ErrUnpublished):
+	case errors.Is(err, task.ErrNotFound), errors.Is(err, registry.ErrNotFound), errors.Is(err, registry.ErrUnpublished), errors.Is(err, plugin.ErrNotFound):
 		code = codes.NotFound
 	case errors.Is(err, task.ErrForbidden):
 		code = codes.PermissionDenied
@@ -40,8 +41,10 @@ func Err(err error) error {
 		code = codes.Aborted
 	case errors.Is(err, registry.ErrExists):
 		code = codes.AlreadyExists
-	case errors.Is(err, source.ErrBadEnvelope):
+	case errors.Is(err, source.ErrBadEnvelope), errors.Is(err, plugin.ErrBadInput):
 		code = codes.InvalidArgument
+	case errors.Is(err, plugin.ErrUpstream):
+		code = codes.Unavailable
 	}
 	return status.Error(code, err.Error())
 }
@@ -138,10 +141,10 @@ func Summary(ctx context.Context, s *svc.ServiceContext, t *task.Task, c Caller)
 	if err != nil {
 		return nil, err
 	}
-	return summary(def, t, p), nil
+	return summary(s, def, t, p), nil
 }
 
-func summary(def *tasktype.TaskType, t *task.Task, p Perms) *pb.TaskSummary {
+func summary(s *svc.ServiceContext, def *tasktype.TaskType, t *task.Task, p Perms) *pb.TaskSummary {
 	vals := tasktype.DecodeValues(t.Fields)
 	out := &pb.TaskSummary{
 		Id: t.ID, TaskTypeKey: t.TaskType, TaskTypeName: def.Name, TaskTypeVersion: int32(t.TypeVersion), BizKey: t.BizKey,
@@ -156,6 +159,11 @@ func summary(def *tasktype.TaskType, t *task.Task, p Perms) *pb.TaskSummary {
 		return out
 	}
 	out.ClaimNode = node.Claim()
+	if p.Act {
+		for _, a := range s.Plugins.TaskActions(node) {
+			out.PluginActions = append(out.PluginActions, &pb.PluginAction{PluginKey: a.Plugin, Action: a.Action, Label: a.Label})
+		}
+	}
 	for _, a := range tasktype.Actions {
 		if !node.Has(a) {
 			continue
@@ -208,7 +216,7 @@ func Detail(ctx context.Context, s *svc.ServiceContext, t *task.Task, c Caller) 
 		return nil, err
 	}
 	out := &pb.TaskDetail{
-		Task:              summary(def, t, p),
+		Task:              summary(s, def, t, p),
 		CanUpdatePriority: !t.Status.IsTerminal() && ((t.AssigneeID != "" && t.AssigneeID == c.User) || c.Admin),
 	}
 	out.ReadOnly = !p.Act && !p.Claim && !p.Transfer
@@ -230,10 +238,19 @@ func Detail(ctx context.Context, s *svc.ServiceContext, t *task.Task, c Caller) 
 			DetailJson: h.Detail, At: h.At.UnixMilli()})
 	}
 	for _, n := range def.Nodes {
+		labels, moves := s.Plugins.Labels(n)
 		out.Nodes = append(out.Nodes, &pb.NodeView{Id: n.ID, Name: n.Name, Assignee: AssigneeText(def, n.Assignee),
-			Current: n.ID == t.NodeID && !t.Status.IsTerminal(), Visited: visited[n.ID], Actions: n.Actions})
+			Current: n.ID == t.NodeID && !t.Status.IsTerminal(), Visited: visited[n.ID], Actions: n.Actions, PluginActions: labels, Moves: movesPB(moves)})
 	}
 	return out, nil
+}
+
+func movesPB(in []plugin.Move) []*pb.KV {
+	var out []*pb.KV
+	for _, m := range in {
+		out = append(out, &pb.KV{Label: m.Label, Value: m.Move})
+	}
+	return out
 }
 
 // AssigneeText 是分配器的文字说明。
@@ -245,6 +262,12 @@ func AssigneeText(def *tasktype.TaskType, a tasktype.Assignee) string {
 			field = f.Label
 		}
 		return fmt.Sprintf("业务关系 %s（%s），查不到时交给 %s", a.Relation, field, a.Fallback)
+	case tasktype.AssigneeField:
+		field := a.Field
+		if f, ok := def.Field(a.Field); ok && f.Label != "" {
+			field = f.Label
+		}
+		return fmt.Sprintf("字段「%s」里的人，为空时交给 %s", field, a.Fallback)
 	case tasktype.AssigneePool:
 		return fmt.Sprintf("从 %s 中随机分配", strings.Join(a.Users, "、"))
 	case tasktype.AssigneeClaim:
@@ -254,4 +277,22 @@ func AssigneeText(def *tasktype.TaskType, a tasktype.Assignee) string {
 		return fmt.Sprintf("通知到群 %s 认领", a.Chat)
 	}
 	return ""
+}
+
+// PluginCaller 转换调用人。
+func PluginCaller(c Caller) plugin.Caller { return plugin.Caller{User: c.User, Admin: c.Admin} }
+
+// Object 转换插件单据。
+func Object(v *plugin.ObjectView) *pb.ObjectView {
+	if v == nil {
+		return nil
+	}
+	out := &pb.ObjectView{Ref: &pb.ObjectRef{Type: v.ObjectType, Id: v.ObjectId}, PluginKey: v.PluginKey, Version: v.Version, Revision: v.Revision,
+		Phase: pb.Phase(v.Phase), Status: v.Status, StatusLabel: v.StatusLabel, AllowedActions: v.Allowed, DataJson: []byte(v.Data),
+		UpdatedAt: v.UpdatedAt.UnixMilli(), CreatedAt: v.CreatedAt.UnixMilli(), OwnerId: v.OwnerId, OriginTaskId: int64(v.OriginTaskId),
+		FlowTaskId: int64(v.FlowTaskId), ExternalId: v.ExternalId, LastError: v.LastError}
+	for _, e := range v.History {
+		out.History = append(out.History, &pb.ObjectEvent{Action: e.Action, Label: e.Label, Actor: e.Actor, Note: e.Note, At: e.At.UnixMilli()})
+	}
+	return out
 }

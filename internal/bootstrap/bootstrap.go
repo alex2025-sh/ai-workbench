@@ -13,10 +13,13 @@ import (
 	"github.com/alex2025-sh/ai-workbench/internal/directory"
 	"github.com/alex2025-sh/ai-workbench/internal/model"
 	"github.com/alex2025-sh/ai-workbench/internal/notify"
+	"github.com/alex2025-sh/ai-workbench/internal/plugin"
 	"github.com/alex2025-sh/ai-workbench/internal/registry"
 	"github.com/alex2025-sh/ai-workbench/internal/source"
 	"github.com/alex2025-sh/ai-workbench/internal/task"
+	"github.com/alex2025-sh/ai-workbench/internal/tasktype"
 	"github.com/alex2025-sh/ai-workbench/internal/ticker"
+	"github.com/alex2025-sh/ai-workbench/plugins"
 )
 
 // Config 是组装所需的配置。
@@ -27,6 +30,7 @@ type Config struct {
 	RelationsFile   string            `json:",optional"` // 本地业务关系表（如 deploy/mock/vip_rm.yaml）
 	PermissionsFile string            `json:",optional"` // 本地接口级权限（如 deploy/mock/permissions.yaml）
 	WebBase         string            `json:",optional"` // 工作台地址，Lark 卡片的「在工作台处理」按钮指向 WebBase/tasks/:id
+	Plugins         plugins.Config    // 各插件的业务方地址
 }
 
 // ReadCommitted 在 DSN 上加上 READ-COMMITTED 隔离级别（已指定时不改），避免间隙锁。
@@ -54,10 +58,11 @@ type Services struct {
 	Lark        *notify.Mock
 	Notify      *notify.Dispatcher
 	Ticker      *ticker.Ticker
+	Plugins     *plugin.Service
 }
 
-// Build 组装全部组件。now 为 nil 时使用系统时钟。
-func Build(c Config, now func() time.Time) (*Services, error) {
+// Build 组装全部组件。now 为 nil 时使用系统时钟；list 缺省为 plugins.All（测试可以换成连到模拟服务的插件）。
+func Build(c Config, now func() time.Time, list ...plugin.Plugin) (*Services, error) {
 	if now == nil {
 		now = time.Now
 	}
@@ -97,9 +102,23 @@ func Build(c Config, now func() time.Time) (*Services, error) {
 		base := strings.TrimSuffix(c.WebBase, "/")
 		s.Tasks.TaskURL = func(id int64) string { return fmt.Sprintf("%s/tasks/%d", base, id) }
 	}
+	if len(list) == 0 {
+		var err error
+		if list, err = plugins.All(c.Plugins); err != nil {
+			return nil, err
+		}
+	}
+	var err error
+	if s.Plugins, err = plugin.New(conn, s.Registry, s.Tasks, s.Assign, now, list...); err != nil {
+		return nil, err
+	}
+	if c.WebBase != "" {
+		base := strings.TrimSuffix(c.WebBase, "/")
+		s.Plugins.ObjectURL = func(k, id string) string { return fmt.Sprintf("%s/requests/%s/%s", base, k, id) }
+	}
 	s.Sources = &source.Runner{Registry: s.Registry, Datasources: s.Datasources, Tasks: s.Tasks, Assign: s.Assign,
 		States: model.NewSourceStateModel(conn), Now: now}
-	s.Ticker = &ticker.Ticker{Sources: s.Sources, Tasks: s.Tasks, Notify: s.Notify}
+	s.Ticker = &ticker.Ticker{Sources: s.Sources, Tasks: s.Tasks, Notify: s.Notify, Plugins: s.Plugins}
 	return s, nil
 }
 
@@ -107,6 +126,12 @@ func Build(c Config, now func() time.Time) (*Services, error) {
 type refs struct{ s *Services }
 
 func (r refs) DatasourceExists(name string) bool { return r.s.Datasources.Exists(name) }
+func (r refs) PluginIssues(t *tasktype.TaskType) []tasktype.Issue {
+	if r.s.Plugins == nil {
+		return nil
+	}
+	return r.s.Plugins.Issues(t)
+}
 func (r refs) RelationExists(name string) bool {
 	for _, n := range r.s.Relations.Names() {
 		if n == name {

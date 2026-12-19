@@ -1,9 +1,10 @@
 // Package ticker 是 xxl-job 驱动的外部时钟。
 //
-// 只在 xxl-job 注册一个调度任务 wb-ticker（每分钟），每次触发做三件事：
+// 只在 xxl-job 注册一个调度任务 wb-ticker（每分钟），每次触发做四件事：
 //  1. 执行到期的 SQL 数据源（新 key 建任务、消失的 key 关闭任务）；
 //  2. 推迟到期的任务回到待处理并重新通知；
-//  3. 重试投递失败的 Lark 通知。
+//  3. 重试投递失败的 Lark 通知；
+//  4. 处理到期的插件单据：重试建单、查询执行结果。
 //
 // Tick 必须幂等：重复触发无副作用，漏触发由下一次补上。平时没有任何轮询与常驻工作池。
 package ticker
@@ -18,6 +19,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 
 	"github.com/alex2025-sh/ai-workbench/internal/notify"
+	"github.com/alex2025-sh/ai-workbench/internal/plugin"
 	"github.com/alex2025-sh/ai-workbench/internal/source"
 	"github.com/alex2025-sh/ai-workbench/internal/task"
 )
@@ -30,6 +32,7 @@ type Ticker struct {
 	Sources *source.Runner
 	Tasks   *task.Store
 	Notify  *notify.Dispatcher
+	Plugins *plugin.Service
 }
 
 // Tick 执行一次。
@@ -50,6 +53,11 @@ func (t *Ticker) Tick(ctx context.Context) error {
 	}
 	if _, err := t.Notify.RetryDue(ctx, 500); err != nil {
 		errs = append(errs, fmt.Errorf("notify: %w", err))
+	}
+	if t.Plugins != nil {
+		if _, err := t.Plugins.SyncDue(ctx, 200); err != nil {
+			errs = append(errs, fmt.Errorf("plugins: %w", err))
+		}
 	}
 	return errors.Join(errs...)
 }

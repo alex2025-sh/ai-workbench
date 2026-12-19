@@ -1,6 +1,6 @@
 // 任务类型配置页与只读详情共用的小工具：问题定位、样例数据、选项文字。
 import { Alert } from 'antd';
-import type { ActionKey, FieldType, Issue, TaskTypeBody } from '../../api/types';
+import type { ActionKey, FieldType, Issue, Manifest, Move, TaskTypeBody, TTNode } from '../../api/types';
 
 export const steps = [
   { key: 'source', title: '数据源', description: '任务从哪里来' },
@@ -54,6 +54,23 @@ export const actionHelp: Record<ActionKey, string> = {
   escalate: '交给下一个节点处理',
   transfer: '留在当前节点，交给另一个人（认领节点还可以放回待认领）',
 };
+export const moveLabel: Record<Move, string> = { stay: '留在当前节点', next: '进入下一个节点', back: '退回上一个节点', close: '任务完结' };
+
+/** 节点上的插件动作：显示名与走向（画布用）。 */
+export function pluginChain(n: TTNode, manifests: Manifest[]): { pluginActions: string[]; moves: { label: string; move: string }[] } {
+  const pluginActions: string[] = [];
+  const moves: { label: string; move: string }[] = [];
+  for (const p of n.plugins ?? []) {
+    for (const key of p.actions) {
+      const a = manifests.find((m) => m.key === p.plugin)?.actions.find((x) => x.key === key);
+      if (!a) continue;
+      pluginActions.push(a.label);
+      const move = a.outcome && p.on?.[a.outcome];
+      if (move && move !== 'stay') moves.push({ label: a.label, move });
+    }
+  }
+  return { pluginActions, moves };
+}
 export const allActions: ActionKey[] = ['close', 'no_response', 'snooze', 'link', 'escalate', 'transfer'];
 
 /** 一行样例数据：优先用试跑 SQL 的第一行，否则按字段类型生成。 */
@@ -89,6 +106,10 @@ export function assigneeText(body: TaskTypeBody, a: TaskTypeBody['nodes'][number
   if (a.kind === 'relation') {
     const f = body.fields.find((x) => x.name === a.field);
     return `业务关系 ${a.relation || '?'}（${f?.label || a.field || '?'}）→ 兜底 ${a.fallback || '?'}`;
+  }
+  if (a.kind === 'field') {
+    const f = body.fields.find((x) => x.name === a.field);
+    return `字段「${f?.label || a.field || '?'}」里的人 → 兜底 ${a.fallback || '?'}`;
   }
   if (a.kind === 'claim') {
     return `群 ${a.chat || '?'} 认领${a.remind_after ? `，${a.remind_after} 无人认领再提醒` : ''}`;

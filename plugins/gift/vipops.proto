@@ -1,0 +1,76 @@
+// 业务方 VipOps 的现有接口，原样引用，不由 Bywork 定义。生成代码在 pb/（make gen-plugins）。
+syntax = "proto3";
+package vipops;
+option go_package = "./pb";
+
+service VipOpsService {
+  rpc CreateGiftDistribution(CreateGiftDistributionRequest) returns (CreateGiftDistributionResponse);
+  rpc QueryGiftDistributionDetail(QueryGiftDistributionDetailRequest) returns (QueryGiftDistributionDetailResponse);
+  rpc ListGiftSets(ListGiftSetsRequest) returns (ListGiftSetsResponse);
+}
+
+message CreateGiftDistributionRequest {
+  string approval_request_id = 1;  // Bywork 稳定申请 ID，最长 128 字节
+  string job_name = 2;
+  int32 job_type = 3;              // 写入口只接收 manual=1
+  string gift_set_logical_id = 4;  // 保留前导零
+  repeated int64 user_id = 5;      // 1–10 个，禁止重复
+  int64 distribution_date = 6;     // Unix 秒
+  string remark = 7;
+  int32 expire_type = 8;           // 1=绝对，2=相对
+  int64 expire_at = 9;             // 类型 1：Unix 秒
+  int32 expire_ttl_days = 10;      // 类型 2：正整数天
+  string operator = 11;            // 固定 bywork
+  int32 vip_level = 12;            // 可选，0 = 未指定
+  string site_id = 13;
+}
+
+message CreateGiftDistributionResponse {
+  int32 ret_code = 1;
+  string ret_msg = 2;
+  int64 job_id = 3;
+}
+
+message QueryGiftDistributionDetailRequest {
+  int64 job_id = 1;
+  int32 page = 2;
+  int32 page_size = 3;
+}
+
+message QueryGiftDistributionDetailResponse {
+  int32 ret_code = 1;
+  string ret_msg = 2;
+  int64 job_id = 3;
+  optional int32 job_status = 4;
+  int32 page = 5;
+  int32 page_size = 6;
+  int32 total = 7;
+  repeated DistributionUserDetail user_detail = 8;
+}
+
+message DistributionUserDetail {
+  int64 user_id = 1;
+  int32 status = 2;  // 0=待处理，1=已处理，2=失败
+  string reason = 3;
+}
+
+message ListGiftSetsRequest {
+  int32 page = 1;
+  int32 page_size = 2;
+  optional string site_id = 3;  // 省略查非 EU；传有效站点标准码则精确匹配
+}
+
+message GiftSetOption {
+  string gift_set_logical_id = 1;
+  string gift_set_name = 2;
+  string site_id = 3;
+}
+
+message ListGiftSetsResponse {
+  int32 ret_code = 1;
+  string ret_msg = 2;
+  repeated GiftSetOption items = 3;
+  int32 total = 4;
+  int32 page = 5;
+  int32 page_size = 6;
+}

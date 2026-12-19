@@ -52,5 +52,6 @@ func main() {
 		logx.Infof("worker: local ticker every %s", c.Ticker.Interval)
 		ticker.RunLocal(ctx, svc.Ticker, c.Ticker.Interval)
 	}
+	svc.Plugins.Wait()
 	svc.Notify.Wait() // 等待进行中的通知投递
 }

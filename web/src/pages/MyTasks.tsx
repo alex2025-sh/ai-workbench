@@ -12,6 +12,7 @@ import type { ListTasksResp, Scope, TaskCount, TaskPriority, TaskStatus, TaskSum
 import { TaskBoardCard } from '../components/TaskBoardCard';
 import { priorityColor, taskStatusLabel } from '../format';
 import { useIdentity } from '../identity';
+import { useHost } from '../plugin-host/PluginHost';
 
 const statusOptions: TaskStatus[] = ['TASK_STATUS_PENDING', 'TASK_STATUS_PROCESSING', 'TASK_STATUS_SNOOZED', 'TASK_STATUS_SOLVED'];
 const activeStatuses: TaskStatus[] = ['TASK_STATUS_PENDING', 'TASK_STATUS_PROCESSING', 'TASK_STATUS_SNOOZED'];
@@ -40,6 +41,7 @@ function total(counts: TaskCount[]): number {
 
 export default function MyTasks() {
   const { user } = useIdentity();
+  const { changes, expanded } = useHost();
   const [tab, setTab] = useState<TabKey>('mine');
   const [statuses, setStatuses] = useState<TaskStatus[]>(activeStatuses);
   const [shown, setShown] = useState<TaskPriority[]>([]); // 空 = 全部优先级
@@ -88,7 +90,7 @@ export default function MyTasks() {
 
   useEffect(() => {
     loadAll();
-  }, [loadAll, user]);
+  }, [loadAll, user, changes]);
 
   // 卡片上的操作完成后，重新加载该任务所在的分区。
   const onChanged = (priority: TaskPriority) => void loadSection(priority);
@@ -155,7 +157,7 @@ export default function MyTasks() {
             {s.error && <Alert type="error" showIcon message={s.error} style={{ marginBottom: 12 }} />}
             <Row gutter={[16, 16]}>
               {s.items.map((t) => (
-                <Col key={t.id} xs={24} md={12} xl={8}>
+                <Col key={t.id} xs={24} md={expanded ? 24 : 12} xl={expanded ? 12 : 8}>
                   <TaskBoardCard task={t} onChanged={() => onChanged(p)} />
                 </Col>
               ))}

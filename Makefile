@@ -1,7 +1,7 @@
 GOCTL ?= goctl
 STYLE ?= go_zero
 
-.PHONY: all gen gen-rpc gen-model tidy build vet test fmt check validate
+.PHONY: all gen gen-rpc gen-model gen-plugins demo tidy build vet test fmt check validate
 
 all: check
 
@@ -20,6 +20,14 @@ gen-rpc:
 # 根据 deploy/sql/*.sql 生成 internal/model 下的 *_model.go 与 *_model_gen.go
 gen-model:
 	$(GOCTL) model mysql ddl --src "deploy/sql/*.sql" --dir internal/model --style $(STYLE)
+
+# 业务方接口的客户端（原样引用对方的 proto），不随 make gen 执行
+gen-plugins:
+	cd plugins/gift && protoc -I. --go_out=. --go-grpc_out=. vipops.proto
+
+# 启动插件 demo 的后端，说明见 docs/plugin-demo.md
+demo:
+	./deploy/demo.sh
 
 tidy:
 	go mod tidy

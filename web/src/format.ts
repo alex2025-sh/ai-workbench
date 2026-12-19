@@ -1,5 +1,6 @@
 import dayjs from 'dayjs';
 import type { TaskPriority, TaskStatus } from './api/types';
+import type { Phase } from './plugin-sdk';
 
 export const taskStatusLabel: Record<TaskStatus, string> = {
   TASK_STATUS_UNSPECIFIED: '—',
@@ -32,6 +33,9 @@ export const priorityColor: Record<TaskPriority, string> = {
   TASK_PRIORITY_P2: '#1677ff',
   TASK_PRIORITY_P3: '#8c8c8c',
 };
+
+/** 插件单据的阶段颜色。 */
+export const phaseColor: Record<Phase, string> = { IN_PROGRESS: 'processing', REJECTED: 'error', SUCCEEDED: 'success', PARTIAL: 'warning', FAILED: 'error', CANCELED: 'default' };
 
 /** 任务完结的结果。 */
 export const resolutionLabel: Record<string, string> = {

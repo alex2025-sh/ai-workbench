@@ -13,3 +13,5 @@ Workbench:
   RelationsFile: deploy/mock/vip_rm.yaml
   PermissionsFile: deploy/mock/permissions.yaml
   WebBase: http://127.0.0.1:5173
+  Plugins:
+    VipOps: 127.0.0.1:9190   # 礼物业务方；本地用 go run ./cmd/mockvipops

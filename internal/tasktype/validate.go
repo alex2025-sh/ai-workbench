@@ -118,9 +118,10 @@ func Check(t *TaskType) []Issue {
 		if n.Has(ActionEscalate) && last {
 			add(p+".actions", "最后一个节点没有下一个节点，不能启用 escalate")
 		}
-		if !n.Has(ActionClose) && !n.Has(ActionNoResponse) && !n.Has(ActionEscalate) {
-			add(p+".actions", "节点至少要有 close、no_response、escalate 之一，否则任务无法离开该节点")
+		if !n.Has(ActionClose) && !n.Has(ActionNoResponse) && !n.Has(ActionEscalate) && !pluginExit(n) {
+			add(p+".actions", "节点至少要有 close、no_response、escalate 之一，或有插件动作能让任务离开，否则任务无法离开该节点")
 		}
+		checkNodePlugins(p, n, i == 0, last, func(name string) bool { _, ok := fields[name]; return ok }, checkTemplate, add)
 		switch {
 		case n.Has(ActionLink) && n.Link == nil:
 			add(p+".link", "启用了 link，需要填写按钮文字和链接")
@@ -138,7 +139,7 @@ func Check(t *TaskType) []Issue {
 			}
 		}
 		switch n.Assignee.Kind {
-		case AssigneeRelation:
+		case AssigneeRelation, AssigneeField:
 			if _, ok := fields[n.Assignee.Field]; !ok {
 				add(p+".assignee.field", "字段 %s 不存在", n.Assignee.Field)
 			}
@@ -165,6 +166,53 @@ func Check(t *TaskType) []Issue {
 		}
 	}
 	return out
+}
+
+// pluginExit 报告节点上是否有插件动作能让任务离开该节点。
+func pluginExit(n Node) bool {
+	for _, p := range n.Plugins {
+		for _, m := range p.On {
+			if m != MoveStay {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// checkNodePlugins 校验插件配置里与任务类型自身有关的部分：参数引用的字段、任务走向。
+func checkNodePlugins(p string, n Node, first, last bool, known func(string) bool, checkTemplate func(path, tpl string), add func(path, format string, args ...any)) {
+	seen := map[string]bool{}
+	for i, np := range n.Plugins {
+		pp := fmt.Sprintf("%s.plugins.%d", p, i)
+		if seen[np.Plugin] {
+			add(pp+".plugin", "插件 %s 重复添加", np.Plugin)
+		}
+		seen[np.Plugin] = true
+		for name, b := range np.Bind {
+			bp := pp + ".bind." + name
+			switch b.From {
+			case BindField:
+				if !known(b.Value) {
+					add(bp, "引用了不存在的字段 %q", b.Value)
+				}
+			case BindTemplate:
+				checkTemplate(bp, b.Value)
+			case BindConst:
+				if b.Value == "" {
+					add(bp, "固定值不能为空")
+				}
+			}
+		}
+		for outcome, move := range np.On {
+			if move == MoveNext && last {
+				add(pp+".on."+outcome, "最后一个节点没有下一个节点")
+			}
+			if move == MoveBack && first {
+				add(pp+".on."+outcome, "第一个节点没有上一个节点")
+			}
+		}
+	}
 }
 
 var (
