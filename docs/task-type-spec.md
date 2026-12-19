@@ -91,6 +91,7 @@
 | `relation` | `relation`、`field`、`fallback` | 按业务关系（如 `vip_rm`）用字段值查到一个人；查不到时交给兜底人 `fallback` |
 | `pool` | `users`、`strategy`（缺省 `random`） | 从候选人 `users` 中随机选一个 |
 | `claim` | `chat`、`remind_after`（可选） | 不指定人，任务进入「待认领」，卡片发到 Lark 群 `chat`；任何人打开链接都可以认领，先到先得。超过 `remind_after`（如 `2h`）仍无人认领时再提醒一次群，不自动升级 |
+| `field` | `field`、`fallback` | 处理人就写在业务字段里（如申请单的 `applicant`），为空时交给 `fallback` |
 
 分配器在 `internal/assign` 中是可注册的 `Resolver`；业务关系是 `Relations`，选择策略是 `Picker`（以后的轮询、按负载都在这里加）。
 
@@ -104,6 +105,20 @@
 | `link` | 打开业务系统链接，只在前端打开，不改变状态 | 否 |
 | `escalate` | 交给下一个节点，重新分配并通知；最后一个节点不能启用 | 否 |
 | `transfer` | 转交：留在当前节点，交给另一个人；认领节点还可以放回待认领（重新通知群）。必须写原因，原处理人成为经手人 | 否 |
+
+### 插件动作 `nodes[].plugins`
+
+```yaml
+plugins:
+  - plugin: gift                       # 插件标识，见 plugins/
+    actions: [gift.submit]             # 开放的动作
+    bind:                              # 动作参数 → 取值，在服务端求值
+      user_ids: { from: field, value: uid }
+      remark: { from: template, value: "净提现 {net_withdraw}", editable: true }
+    on: { submitted: stay }            # 动作结果 → stay / next / back / close，缺省 stay
+```
+
+`from` 可以是 `field`、`template`、`const`、`user`。没有 `editable` 的参数只读，用户和审批人都改不了。发布时校验插件、动作、参数、结果是否存在，以及必填参数是否绑定。接入说明见 [plugin-demo.md](plugin-demo.md)。
 
 此外始终可用、不需要配置的任务操作：认领（认领节点上的待认领任务）、开始处理、调整优先级。`task.admin` 在任何节点都可以转交（包括把待认领的任务直接交给某人）。
 
