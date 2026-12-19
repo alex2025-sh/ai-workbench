@@ -1,0 +1,13 @@
+{
+  "key": "osop",
+  "version": "1.0.0",
+  "name": "OSOP 查询",
+  "description": "查看客户最近的出入金与工单，只读。",
+  "views": { "query": { "title": "OSOP 查询" } },
+  "actions": [
+    {
+      "key": "osop.orders", "label": "查询记录", "risk": "read", "expose": ["task"], "handler": "connector:read", "view": "query",
+      "params": [{ "name": "uid", "label": "用户 UID", "required": true }]
+    }
+  ]
+}

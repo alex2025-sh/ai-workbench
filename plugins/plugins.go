@@ -10,6 +10,7 @@ import (
 	"github.com/alex2025-sh/ai-workbench/internal/plugin"
 	"github.com/alex2025-sh/ai-workbench/plugins/gift"
 	"github.com/alex2025-sh/ai-workbench/plugins/im"
+	"github.com/alex2025-sh/ai-workbench/plugins/osop"
 )
 
 // Config 是各插件的业务方地址。
@@ -23,5 +24,5 @@ func All(c Config) ([]plugin.Plugin, error) {
 	if err != nil {
 		return nil, fmt.Errorf("plugins: vipops: %w", err)
 	}
-	return []plugin.Plugin{gift.New(vipops), im.New()}, nil
+	return []plugin.Plugin{gift.New(vipops), im.New(), osop.New()}, nil
 }

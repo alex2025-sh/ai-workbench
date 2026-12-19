@@ -2,5 +2,6 @@
 import type { PluginModule } from '../plugin-sdk';
 import { giftPlugin } from './gift';
 import { imPlugin } from './im';
+import { osopPlugin } from './osop';
 
-export const pluginModules: PluginModule[] = [giftPlugin, imPlugin];
+export const pluginModules: PluginModule[] = [giftPlugin, imPlugin, osopPlugin];
