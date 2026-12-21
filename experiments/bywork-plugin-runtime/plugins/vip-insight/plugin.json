@@ -1,0 +1,44 @@
+{
+  "name": "vip-insight",
+  "version": "1.0.0",
+  "displayName": "VIP 画像",
+  "description": "第 3 级：业务方新增一个无状态能力（HTTP 服务），平台负责编排。VIP 等级变化时查画像，高等级通知 RM。",
+  "owner": {"team": "VIP 数据"},
+  "bindings": {"taskTypes": ["vip_tier_watch"], "entries": ["chat", "task_panel"]},
+  "contributes": {
+    "skills": [{"name": "explain-profile", "description": "解释 VIP 画像里的等级和来源", "body": "先调用 vip_insight.get_profile，再用一句话说明等级和来源。不要推断收入。"}],
+    "capabilities": [{
+      "name": "vip_insight.get_profile",
+      "description": "按 uid 查询 VIP 等级、来源和地区",
+      "input_schema": {"type": "object", "required": ["uid"], "properties": {"uid": {"type": "string"}}},
+      "output_schema": {"type": "object", "properties": {"tier": {"type": "integer"}, "source": {"type": "string"}}},
+      "side_effect": "read",
+      "callable_by": ["agent", "workflow"],
+      "endpoint": "${VIP_INSIGHT_URL}"
+    }],
+    "taskTypes": [{
+      "key": "vip_tier_watch",
+      "name": "VIP 等级变化关注",
+      "schema": {"type": "object", "required": ["uid"], "properties": {"task_id": {"type": "string"}, "uid": {"type": "string", "title": "用户 UID", "x-pii": "mask_middle"}}},
+      "sources": [{"id": "tier_changed", "kind": "api", "event_type": "vip.tier_changed",
+        "mapping": {"task_id": "\"V-\" + record.uid", "uid": "record.uid"}}],
+      "workflow": {
+        "nodes": [
+          {"id": "start", "type": "trigger"},
+          {"id": "profile", "type": "skill_call", "config": {"skill": "vip_insight.get_profile", "input": {"uid": "{{ payload.uid }}"}}},
+          {"id": "high_tier", "type": "condition", "config": {"branches": [{"port": "high", "when": "nodes.profile.output.tier >= 5"}]}},
+          {"id": "notify_rm", "type": "lark_card"},
+          {"id": "notified", "type": "end", "config": {"resolution": "rm_notified"}},
+          {"id": "skip", "type": "end", "config": {"resolution": "below_threshold"}}
+        ],
+        "edges": [
+          {"id": "e1", "from": "start", "port": "next", "to": "profile"},
+          {"id": "e2", "from": "profile", "port": "next", "to": "high_tier"},
+          {"id": "e3", "from": "high_tier", "port": "high", "to": "notify_rm"},
+          {"id": "e4", "from": "high_tier", "port": "default", "to": "skip"},
+          {"id": "e5", "from": "notify_rm", "port": "next", "to": "notified"}
+        ]
+      }
+    }]
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "name": "overdue-reminder",
+  "version": "1.0.0",
+  "displayName": "工单超时提醒",
+  "description": "第 1 级：只靠配置。工单创建时提醒负责人，48 小时后再提醒一次。没有任何代码。",
+  "owner": {"team": "CS 运营"},
+  "bindings": {"taskTypes": ["ticket_overdue_reminder"]},
+  "contributes": {
+    "taskTypes": [{
+      "key": "ticket_overdue_reminder",
+      "name": "工单超时提醒",
+      "schema": {"type": "object", "required": ["ticket_id", "owner"], "properties": {
+        "task_id": {"type": "string"}, "ticket_id": {"type": "string", "title": "工单号"}, "owner": {"type": "string", "title": "负责人"}}},
+      "sources": [{"id": "ticket_created", "kind": "api", "event_type": "ticket.created",
+        "mapping": {"task_id": "\"T-\" + record.ticket_id", "ticket_id": "record.ticket_id", "owner": "record.owner"}}],
+      "dedup_key": "{{ payload.ticket_id }}",
+      "workflow": {
+        "nodes": [
+          {"id": "start", "type": "trigger"},
+          {"id": "notify", "type": "lark_card"},
+          {"id": "wait_48h", "type": "timer", "config": {"after": "48h"}},
+          {"id": "remind", "type": "lark_card"},
+          {"id": "done", "type": "end", "config": {"resolution": "reminded"}}
+        ],
+        "edges": [
+          {"id": "e1", "from": "start", "port": "next", "to": "notify"},
+          {"id": "e2", "from": "notify", "port": "next", "to": "wait_48h"},
+          {"id": "e3", "from": "wait_48h", "port": "next", "to": "remind"},
+          {"id": "e4", "from": "remind", "port": "next", "to": "done"}
+        ]
+      }
+    }]
+  }
+}

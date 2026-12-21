@@ -1,0 +1,35 @@
+{
+  "name": "appeal-recheck",
+  "version": "1.0.0",
+  "displayName": "VIP 工单复查",
+  "description": "第 2 级：配置加平台已有能力。调用平台内置的 appeal.get_status，仍待审核才提醒 RM。",
+  "owner": {"team": "CS 运营"},
+  "bindings": {"taskTypes": ["appeal_recheck"]},
+  "contributes": {
+    "taskTypes": [{
+      "key": "appeal_recheck",
+      "name": "VIP 工单复查",
+      "schema": {"type": "object", "required": ["appeal_id"], "properties": {
+        "task_id": {"type": "string"}, "appeal_id": {"type": "string", "title": "工单号"}}},
+      "sources": [{"id": "appeal_committed", "kind": "api", "event_type": "appeal.committed",
+        "mapping": {"task_id": "\"A-\" + record.appeal_id", "appeal_id": "record.appeal_id"}}],
+      "workflow": {
+        "nodes": [
+          {"id": "start", "type": "trigger"},
+          {"id": "check", "type": "skill_call", "config": {"skill": "appeal.get_status", "input": {"appeal_id": "{{ payload.appeal_id }}"}}},
+          {"id": "pending", "type": "condition", "config": {"branches": [{"port": "pending", "when": "nodes.check.output.appeal_status == \"COMMITED\""}]}},
+          {"id": "remind_rm", "type": "lark_card"},
+          {"id": "reminded", "type": "end", "config": {"resolution": "reminded"}},
+          {"id": "done", "type": "end", "config": {"resolution": "already_reviewed"}}
+        ],
+        "edges": [
+          {"id": "e1", "from": "start", "port": "next", "to": "check"},
+          {"id": "e2", "from": "check", "port": "next", "to": "pending"},
+          {"id": "e3", "from": "pending", "port": "pending", "to": "remind_rm"},
+          {"id": "e4", "from": "pending", "port": "default", "to": "done"},
+          {"id": "e5", "from": "remind_rm", "port": "next", "to": "reminded"}
+        ]
+      }
+    }]
+  }
+}

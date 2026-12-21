@@ -1,0 +1,43 @@
+{
+  "name": "request-gift",
+  "version": "1.0.0",
+  "displayName": "礼品申请",
+  "description": "第 4 级：外部流程。礼品申请的状态机（直发或 ITSM 二级审批，再由 VIP OPS 下发）留在礼品服务里，平台只负责启动、等待、展示和人工确认。AI 只用读和写草稿的工具。",
+  "owner": {"team": "VIP OPS", "contact": "#bywork-plugins"},
+  "bindings": {"taskTypes": ["vip_birthday", "vip_churn_risk"], "entries": ["task_panel", "chat"]},
+  "permissions": ["vip.gift.request"],
+  "contributes": {
+    "skills": [{"name": "request-gift", "description": "帮 RM 收集信息、预填礼品申请草稿、解释三项直发条件。不提交。", "body": "1. 调 request_gift.get_prefill_context。2. 调 request_gift.preview_eligibility 说明三项直发条件，只说预计，不说一定。3. 调 request_gift.save_draft 写草稿，每个字段给一句依据，不填收货联系方式。提交只能由 RM 在表单上点。"}],
+    "capabilities": [
+      {"name": "request_gift.get_prefill_context", "description": "读取预填所需的一切：任务、VIP 画像、表单、系统值和来源、24 个月礼品记录", "input_schema": {"type": "object", "required": ["task_id"], "properties": {"task_id": {"type": "string"}}}, "side_effect": "read", "callable_by": ["agent"], "endpoint": "inproc:request-gift"},
+      {"name": "request_gift.preview_eligibility", "description": "预览三项直发条件，只用于解释，最终以提交时后端计算为准", "input_schema": {"type": "object", "required": ["task_id", "gift_type"], "properties": {"task_id": {"type": "string"}, "gift_type": {"type": "string"}}}, "side_effect": "read", "callable_by": ["agent"], "endpoint": "inproc:request-gift"},
+      {"name": "request_gift.save_draft", "description": "把建议值写进草稿，每个字段一句依据；不提交", "input_schema": {"type": "object", "required": ["task_id", "fields"], "properties": {"task_id": {"type": "string"}, "fields": {"type": "object"}, "evidence": {"type": "object"}}}, "side_effect": "draft", "callable_by": ["agent"], "endpoint": "inproc:request-gift"},
+      {"name": "request_gift.get_request_progress", "description": "查申请进度：ITSM 审批、VIP OPS 下发、失败原因", "input_schema": {"type": "object", "required": ["task_id"], "properties": {"task_id": {"type": "string"}}}, "side_effect": "read", "callable_by": ["agent", "ui"], "endpoint": "inproc:request-gift"}
+    ],
+    "processes": [{"type": "request_gift.gift_request", "endpoint": "inproc:request-gift-adapter"}],
+    "taskTypes": [{
+      "key": "vip_birthday",
+      "name": "VIP 生日关怀",
+      "schema": {"type": "object", "required": ["uid", "rm"], "properties": {"task_id": {"type": "string"}, "uid": {"type": "string", "title": "用户 UID", "x-pii": "mask_middle"}, "rm": {"type": "string", "title": "RM"}}},
+      "sources": [{"id": "birthday", "kind": "api", "event_type": "vip.birthday_upcoming",
+        "mapping": {"task_id": "record.task_id", "uid": "record.uid", "rm": "record.rm"}}],
+      "workflow": {
+        "nodes": [
+          {"id": "start", "type": "trigger"},
+          {"id": "notify_rm", "type": "lark_card"},
+          {"id": "gift", "type": "external_process", "config": {"process": "request_gift.gift_request", "input": {"uid": "{{ payload.uid }}"}, "confirm_by": "payload.rm"}},
+          {"id": "tell_rm_sent", "type": "lark_card"},
+          {"id": "sent", "type": "end", "config": {"resolution": "gift_sent"}},
+          {"id": "not_sent", "type": "end", "config": {"resolution": "gift_not_sent"}}
+        ],
+        "edges": [
+          {"id": "e1", "from": "start", "port": "next", "to": "notify_rm"},
+          {"id": "e2", "from": "notify_rm", "port": "next", "to": "gift"},
+          {"id": "e3", "from": "gift", "port": "succeeded", "to": "tell_rm_sent"},
+          {"id": "e4", "from": "gift", "port": "failed", "to": "not_sent"},
+          {"id": "e5", "from": "tell_rm_sent", "port": "next", "to": "sent"}
+        ]
+      }
+    }]
+  }
+}
