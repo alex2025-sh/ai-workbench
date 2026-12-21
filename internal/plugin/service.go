@@ -120,6 +120,7 @@ func (s *Service) action(key string) (*entry, Action, error) {
 type Caller struct {
 	User  string
 	Admin bool
+	Agent bool // 由 AI 代为调用（以 User 的身份）。只能调用 read 动作，commit 动作只能由人在界面上点击
 }
 
 // Origin 是动作从哪里发起。
@@ -166,6 +167,24 @@ func (s *Service) TaskActions(n tasktype.Node) []TaskAction {
 		}
 		for _, a := range m.Actions {
 			if slices.Contains(np.Actions, a.Key) && slices.Contains(a.Expose, ExposeTask) {
+				out = append(out, TaskAction{Plugin: m.Key, Action: a.Key, Label: a.Label})
+			}
+		}
+	}
+	return out
+}
+
+// AgentActions 返回节点上可以交给 AI 调用的插件动作：只有 read 风险的查询动作（connector:read）。
+// 提交、审批这类 commit 动作不在其中，AI 只能帮人准备内容，由人在界面上点击。
+func (s *Service) AgentActions(n tasktype.Node) []TaskAction {
+	var out []TaskAction
+	for _, np := range n.Plugins {
+		m := s.Manifest(np.Plugin)
+		if m == nil {
+			continue
+		}
+		for _, a := range m.Actions {
+			if slices.Contains(np.Actions, a.Key) && a.Risk == RiskRead && a.Handler == HandlerRead {
 				out = append(out, TaskAction{Plugin: m.Key, Action: a.Key, Label: a.Label})
 			}
 		}
@@ -298,6 +317,9 @@ func (s *Service) Invoke(ctx context.Context, c Caller, in Invocation) (*Outcome
 	e, a, err := s.action(in.Action)
 	if err != nil {
 		return nil, err
+	}
+	if c.Agent && (a.Risk == RiskCommit || a.Handler != HandlerRead) {
+		return nil, fmt.Errorf("%w: %s 只能由人在界面上操作，AI 只能调用查询动作", task.ErrForbidden, a.Key)
 	}
 	input := Form{}
 	if len(in.Input) > 0 {

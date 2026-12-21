@@ -38,10 +38,11 @@ type Server struct {
 	Now    func() time.Time
 	Settle time.Duration // 到发放时间后多久出结果
 
-	mu    sync.Mutex
-	jobs  map[string]*job // approval_request_id → 任务
-	byID  map[int64]*job
-	calls int
+	mu      sync.Mutex
+	jobs    map[string]*job // approval_request_id → 任务
+	byID    map[int64]*job
+	calls   int
+	queries int
 }
 
 // New 创建 Server。
@@ -54,6 +55,13 @@ func (s *Server) Stats() (calls, jobs int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.calls, len(s.jobs)
+}
+
+// Queries 返回查询发放结果接口被调用的次数。
+func (s *Server) Queries() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.queries
 }
 
 // ListGiftSets 实现 VipOpsService。省略站点时返回非 EU 的套组。
@@ -108,6 +116,7 @@ func (s *Server) CreateGiftDistribution(_ context.Context, in *pb.CreateGiftDist
 func (s *Server) QueryGiftDistributionDetail(_ context.Context, in *pb.QueryGiftDistributionDetailRequest) (*pb.QueryGiftDistributionDetailResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.queries++
 	j := s.byID[in.JobId]
 	if j == nil {
 		return &pb.QueryGiftDistributionDetailResponse{RetCode: 4004, RetMsg: "任务不存在"}, nil

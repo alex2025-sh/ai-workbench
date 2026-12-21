@@ -61,6 +61,33 @@ func (s *Service) SyncDue(ctx context.Context, limit int) (int, error) {
 	return len(ids), errors.Join(errs...)
 }
 
+// Notify 处理业务方的状态变化通知：把这张单据的下次处理提前到现在，并立即处理一次。
+//
+// 通知只是「该查了」的提示，不携带状态：状态永远由 Requester.Sync 读回，所以通知重复、乱序、
+// 早于建单返回到达，或者干脆丢失，都不会写错状态；丢失时按原来的 next_sync_at 照常轮询。
+// 单据不需要后台处理（已到终态、在审批中）、正在被处理，或一个租期内本来就会处理时，什么也不做。
+// objectID 是申请单号，也就是 Dispatch 的幂等键。
+func (s *Service) Notify(ctx context.Context, pluginKey, objectID string) error {
+	e := s.plugins[pluginKey]
+	if e == nil || e.m.Object == nil {
+		return fmt.Errorf("%w: plugin %s", ErrNotFound, pluginKey)
+	}
+	o, err := s.objects.FindOneByPluginKeyObjectTypeObjectId(ctx, pluginKey, e.m.Object.Type, objectID)
+	if errors.Is(err, model.ErrNotFound) {
+		return fmt.Errorf("%w: %s %s", ErrNotFound, pluginKey, objectID)
+	}
+	if err != nil {
+		return err
+	}
+	now := s.Now()
+	pulled, err := s.objects.PullSync(ctx, o.Id, now, now.Add(syncLease))
+	if err != nil || !pulled {
+		return err
+	}
+	s.kick(o.Id)
+	return nil
+}
+
 // syncOne 抢占一张到期的单据并处理。没到期或被别的实例抢到时什么也不做。
 // 调用业务方在事务外进行，写回时再锁行；抢占期间单据不会被人修改（dispatching 之后没有人工动作）。
 func (s *Service) syncOne(ctx context.Context, id uint64) error {

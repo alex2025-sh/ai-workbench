@@ -1,0 +1,180 @@
+package plugin
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alex2025-sh/ai-workbench/internal/task"
+	"github.com/alex2025-sh/ai-workbench/internal/tasktype"
+)
+
+type stubRequester struct{}
+
+func (stubRequester) Prepare(_ context.Context, f Form, _ time.Time) (Form, error) { return f, nil }
+func (stubRequester) TaskFields(Request) map[string]any                            { return nil }
+func (stubRequester) Dispatch(context.Context, Request) (string, error)            { return "", nil }
+func (stubRequester) Sync(context.Context, Request) (Progress, error)              { return Progress{}, nil }
+
+type stubReader struct{}
+
+func (stubReader) Read(context.Context, string, Form) (any, error) { return nil, nil }
+
+func giftManifest(t *testing.T) []byte {
+	t.Helper()
+	raw, err := os.ReadFile("../../plugins/gift/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// edit 修改清单 JSON 后重新解析。
+func edit(t *testing.T, raw []byte, f func(m map[string]any)) *Manifest {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	f(m)
+	b, _ := json.Marshal(m)
+	out, err := ParseManifest(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func actionsOf(m map[string]any) []any { return m["actions"].([]any) }
+
+func actionIn(m map[string]any, key string) map[string]any {
+	for _, a := range actionsOf(m) {
+		if a.(map[string]any)["key"] == key {
+			return a.(map[string]any)
+		}
+	}
+	return nil
+}
+
+func TestDiffManifests(t *testing.T) {
+	raw := giftManifest(t)
+	old, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := Diff(old, old); d.Breaking() || len(d.AddedActions) > 0 {
+		t.Fatalf("same manifest: %+v", d)
+	}
+	// 只加动作：不破坏已发布的任务类型。
+	added := edit(t, raw, func(m map[string]any) {
+		m["actions"] = append(actionsOf(m), map[string]any{"key": "gift.history", "label": "近期礼物", "risk": "read", "expose": []string{"panel"}, "handler": "connector:read"})
+	})
+	if d := Diff(old, added); d.Breaking() || !slices.Equal(d.AddedActions, []string{"gift.history"}) {
+		t.Fatalf("added: %+v", d)
+	}
+	// 删动作、删参数、加必填参数、改结果、删状态、read 改 commit：都要报出来。
+	cur := edit(t, raw, func(m map[string]any) {
+		var keep []any
+		for _, a := range actionsOf(m) {
+			if a.(map[string]any)["key"] != "gift.withdraw" {
+				keep = append(keep, a)
+			}
+		}
+		m["actions"] = keep
+		sub := actionIn(m, "gift.submit")
+		var params []any
+		for _, p := range sub["params"].([]any) {
+			if p.(map[string]any)["name"] != "remark" {
+				params = append(params, p)
+			}
+		}
+		sub["params"] = append(params, map[string]any{"name": "vip_level", "label": "VIP 等级", "required": true})
+		actionIn(m, "gift.approve")["outcome"] = "passed"
+		actionIn(m, "gift.options")["risk"] = "commit"
+		delete(m["object"].(map[string]any)["statuses"].(map[string]any), "partial")
+	})
+	d := Diff(old, cur)
+	if !d.Breaking() ||
+		!slices.Equal(d.RemovedActions, []string{"gift.withdraw"}) ||
+		!slices.Equal(d.RemovedParams, []string{"gift.submit.remark"}) ||
+		!slices.Equal(d.NewRequired, []string{"gift.submit.vip_level"}) ||
+		!slices.Equal(d.RemovedOutcomes, []string{"gift.approve.approved"}) ||
+		!slices.Equal(d.RiskRaised, []string{"gift.options"}) ||
+		!slices.Equal(d.RemovedStatuses, []string{"partial"}) {
+		t.Fatalf("diff %+v", d)
+	}
+}
+
+// 插件升级删掉了已发布任务类型用到的动作和参数：启动检查要指出是哪个任务类型的哪个节点。
+func TestCheckPublished(t *testing.T) {
+	raw := giftManifest(t)
+	node := tasktype.Node{ID: "rm", Plugins: []tasktype.NodePlugin{{
+		Plugin: "gift", Actions: []string{"gift.submit", "gift.withdraw"},
+		Bind: map[string]tasktype.Binding{"user_ids": {From: tasktype.BindField, Value: "uid"}, "remark": {From: tasktype.BindConst, Value: "关怀"}},
+		On:   map[string]string{"submitted": tasktype.MoveStay},
+	}}}
+	published := []*tasktype.TaskType{{Key: "vip_large_withdraw", Nodes: []tasktype.Node{node}}}
+
+	s, err := New(nil, nil, nil, nil, nil, Plugin{Manifest: raw, Requester: stubRequester{}, Reader: stubReader{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issues := s.CheckPublished(published); len(issues) != 0 {
+		t.Fatalf("current manifest: %v", issues)
+	}
+	upgraded := edit(t, raw, func(m map[string]any) {
+		var keep []any
+		for _, a := range actionsOf(m) {
+			if a.(map[string]any)["key"] != "gift.withdraw" {
+				keep = append(keep, a)
+			}
+		}
+		m["actions"] = keep
+		sub := actionIn(m, "gift.submit")
+		var params []any
+		for _, p := range sub["params"].([]any) {
+			if p.(map[string]any)["name"] != "remark" {
+				params = append(params, p)
+			}
+		}
+		sub["params"] = params
+	})
+	b, _ := json.Marshal(upgraded)
+	s2, err := New(nil, nil, nil, nil, nil, Plugin{Manifest: b, Requester: stubRequester{}, Reader: stubReader{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, is := range s2.CheckPublished(published) {
+		got = append(got, is.Path)
+	}
+	want := []string{"vip_large_withdraw: nodes.0.plugins.0.actions.1", "vip_large_withdraw: nodes.0.plugins.0.bind.remark"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("issues %v, want %v", got, want)
+	}
+}
+
+// AI 只能调用查询动作；提交、审批、打开界面都只能由人在界面上操作。
+func TestAgentBoundary(t *testing.T) {
+	s, err := New(nil, nil, nil, nil, nil, Plugin{Manifest: giftManifest(t), Requester: stubRequester{}, Reader: stubReader{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := tasktype.Node{ID: "rm", Plugins: []tasktype.NodePlugin{{Plugin: "gift", Actions: []string{"gift.submit", "gift.review", "gift.options"}}}}
+	agent := s.AgentActions(node)
+	if len(agent) != 1 || agent[0].Action != "gift.options" {
+		t.Fatalf("agent actions %+v", agent)
+	}
+	ai := Caller{User: "rm.alice@example.com", Agent: true}
+	for _, key := range []string{"gift.submit", "gift.approve", "gift.review"} {
+		_, err := s.Invoke(context.Background(), ai, Invocation{Action: key, IdemKey: "k1", Input: []byte(`{}`)})
+		if !errors.Is(err, task.ErrForbidden) || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s by AI: %v", key, err)
+		}
+	}
+}

@@ -27,6 +27,9 @@ type (
 		DueSync(ctx context.Context, now time.Time, limit int) ([]uint64, error)
 		// ClaimSync 把到期单据的处理时间推到 until，返回是否抢到（多实例只有一个处理）。
 		ClaimSync(ctx context.Context, id uint64, now, until time.Time) (bool, error)
+		// PullSync 把晚于 after 的下次处理提前到 now，返回是否改动。没有安排（NULL）或不晚于 after 时不改：
+		// 正在处理的单据的 next_sync_at 是抢占的租期（不晚于 now + 租期），不能提前，否则会被两个实例同时处理。
+		PullSync(ctx context.Context, id uint64, now, after time.Time) (bool, error)
 	}
 
 	// PluginObjectFilter 是单据列表的条件。Owner、Reviewer、TaskID 三选一。
@@ -109,6 +112,15 @@ func (m *customPluginObjectModel) DueSync(ctx context.Context, now time.Time, li
 
 func (m *customPluginObjectModel) ClaimSync(ctx context.Context, id uint64, now, until time.Time) (bool, error) {
 	res, err := m.conn.ExecCtx(ctx, fmt.Sprintf("update %s set `next_sync_at` = ? where `id` = ? and `next_sync_at` <= ?", m.table), until, id, now)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+func (m *customPluginObjectModel) PullSync(ctx context.Context, id uint64, now, after time.Time) (bool, error) {
+	res, err := m.conn.ExecCtx(ctx, fmt.Sprintf("update %s set `next_sync_at` = ? where `id` = ? and `next_sync_at` > ?", m.table), now, id, after)
 	if err != nil {
 		return false, err
 	}

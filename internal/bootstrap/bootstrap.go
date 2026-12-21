@@ -2,6 +2,7 @@
 package bootstrap
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -139,4 +140,33 @@ func (r refs) RelationExists(name string) bool {
 		}
 	}
 	return false
+}
+
+// CheckPlugins 用当前登记的插件清单检查全部已发布的任务类型。插件随平台升级后，
+// 已发布的任务类型不会重新走发布校验；引用了被删掉的动作、参数或结果时在启动时报错，不等到有人点按钮。
+func (s *Services) CheckPlugins(ctx context.Context) error {
+	list, err := s.Registry.List(ctx, "", "")
+	if err != nil {
+		return err
+	}
+	var types []*tasktype.TaskType
+	for _, it := range list {
+		if it.LatestVersion == 0 {
+			continue
+		}
+		t, err := s.Registry.Load(ctx, it.Key, it.LatestVersion)
+		if err != nil {
+			return err
+		}
+		types = append(types, t)
+	}
+	issues := s.Plugins.CheckPublished(types)
+	if len(issues) == 0 {
+		return nil
+	}
+	msgs := make([]string, 0, len(issues))
+	for _, is := range issues {
+		msgs = append(msgs, is.Path+": "+is.Message)
+	}
+	return fmt.Errorf("bootstrap: published task types no longer match the plugin manifests:\n  %s", strings.Join(msgs, "\n  "))
 }

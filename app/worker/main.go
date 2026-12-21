@@ -41,6 +41,7 @@ func main() {
 	if err != nil {
 		logx.Must(err)
 	}
+	logx.Must(svc.CheckPlugins(context.Background()))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 

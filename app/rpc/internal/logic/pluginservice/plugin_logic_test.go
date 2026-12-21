@@ -430,3 +430,61 @@ func TestReadAndAccess(t *testing.T) {
 	_, err = f.invoke(alice, f.req("gift.nope", f.task, nil, nil, ""))
 	wantCode(t, err, codes.NotFound)
 }
+
+// 业务方的状态变化通知：只是「该查了」的提示，平台立即查一次，状态仍以查询结果为准。
+func TestNotifyPullsSyncForward(t *testing.T) {
+	f := newFlow(t)
+	ctx := rpctest.As("")
+	plugins := f.env.Svc.Plugins
+	v := f.must(alice, f.req("gift.submit", f.task, nil, f.form(nil), ""))
+
+	// 审批中没有后台处理，通知什么也不做。
+	if err := plugins.Notify(ctx, "gift", v.Ref.Id); err != nil {
+		t.Fatal(err)
+	}
+	if q := f.env.VipOps.Queries(); q != 0 {
+		t.Fatalf("queried %d times while under review", q)
+	}
+	f.claim(frank)
+	f.must(frank, f.req("gift.approve", 0, v, nil, ""))
+	v = f.get(alice, v.Ref)
+	before := f.env.VipOps.Queries()
+	if v.Status != "scheduled" || before == 0 {
+		t.Fatalf("after approval: %v, queries %d", v, before)
+	}
+
+	// 下次查询在一小时后；通知让平台现在就查。重复通知各查一次，不会写错状态。
+	for range 2 {
+		if err := plugins.Notify(ctx, "gift", v.Ref.Id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if q := f.env.VipOps.Queries(); q != before+2 {
+		t.Fatalf("queries %d, want %d", q, before+2)
+	}
+	if got := f.get(alice, v.Ref); got.Status != "scheduled" || got.LastError != "" {
+		t.Fatalf("a notification carries no state: %v", got)
+	}
+
+	// 到了发放时间：已经到期的单据交给定时器，通知不重复处理。
+	f.env.Advance(time.Hour + time.Second)
+	if err := plugins.Notify(ctx, "gift", v.Ref.Id); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.get(alice, v.Ref); got.Status != "scheduled" {
+		t.Fatalf("a due object is left to the ticker: %v", got)
+	}
+	f.tick(0)
+	done := f.get(alice, v.Ref)
+	if done.Phase != pb.Phase_PHASE_SUCCEEDED {
+		t.Fatalf("after the tick: %v", done)
+	}
+	// 终态之后的通知被忽略；不存在的单号报错。
+	q := f.env.VipOps.Queries()
+	if err := plugins.Notify(ctx, "gift", v.Ref.Id); err != nil || f.env.VipOps.Queries() != q {
+		t.Fatalf("notify after the end: %v", err)
+	}
+	if err := plugins.Notify(ctx, "gift", "GR-missing"); err == nil {
+		t.Fatal("unknown object accepted")
+	}
+}
