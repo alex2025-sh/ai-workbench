@@ -114,7 +114,7 @@ export function SourceStep(props: {
             disabled={ro}
             value={src.kind}
             optionType="button"
-            onChange={(e) => setSrc({ kind: e.target.value })}
+            onChange={(e) => set({ source: e.target.value === 'sql' ? { ...src, kind: 'sql' } : { kind: e.target.value } })} // 推送类来源没有查询与调度，切换时不能带上
             options={[
               { value: 'sql', label: '定时 SQL' },
               { value: 'api', label: 'API 推送' },
