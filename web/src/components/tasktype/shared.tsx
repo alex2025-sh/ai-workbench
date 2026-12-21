@@ -68,10 +68,26 @@ export function pluginChain(n: TTNode, manifests: Manifest[]): { pluginActions: 
       pluginActions.push(a.label);
       const move = a.outcome && p.on?.[a.outcome];
       if (move && move !== 'stay') moves.push({ label: a.label, move });
+      const obj = manifests.find((m) => m.key === p.plugin)?.object;
+      if (a.handler === 'request:submit' && obj) {
+        // 单据结束时的走向，如发放成功后完结（与后端 plugin.Labels 一致）
+        for (const o of phaseOutcomes) {
+          const m = p.on?.[o.value];
+          if (m && m !== 'stay') moves.push({ label: `${obj.name}${o.label}`, move: m });
+        }
+      }
     }
   }
   return { pluginActions, moves };
 }
+
+/** 单据结束时的结果，与后端 plugin.PhaseOutcomes 一致。发起申请的节点可以按它们配置任务走向。 */
+export const phaseOutcomes = [
+  { value: 'succeeded', label: '成功' },
+  { value: 'partial', label: '部分失败' },
+  { value: 'failed', label: '失败' },
+  { value: 'canceled', label: '撤回' },
+];
 export const allActions: ActionKey[] = ['close', 'no_response', 'snooze', 'link', 'escalate', 'return', 'transfer'];
 
 /** 一行样例数据：优先用试跑 SQL 的第一行，否则按字段类型生成。 */

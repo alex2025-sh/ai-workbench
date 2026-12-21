@@ -182,3 +182,56 @@ func TestAgentBoundary(t *testing.T) {
 		}
 	}
 }
+
+// 审批流程任务类型不能启用「已处理」「无需处理」；发起申请的节点可以按单据最终结果配置走向。
+func TestFlowTypeAndPhaseOutcomes(t *testing.T) {
+	s, err := New(nil, nil, nil, nil, nil, Plugin{Manifest: giftManifest(t), Requester: stubRequester{}, Reader: stubReader{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := []tasktype.NodePlugin{{Plugin: "gift", Actions: []string{"gift.approve", "gift.reject"}, On: map[string]string{"approved": "close", "rejected": "close"}}}
+	flow := &tasktype.TaskType{Key: "vip_gift_request", Nodes: []tasktype.Node{{ID: "coe", Actions: []string{"transfer", "close"}, Plugins: review}}}
+	if is := s.Issues(flow); len(is) != 1 || is[0].Path != "nodes.0.actions" || !strings.Contains(is[0].Message, "close") {
+		t.Fatalf("flow type issues: %v", is)
+	}
+	flow.Nodes[0].Actions = []string{"transfer"}
+	if is := s.Issues(flow); len(is) != 0 {
+		t.Fatalf("valid flow type: %v", is)
+	}
+	// 同样的节点放在别的任务类型里不受限制
+	other := &tasktype.TaskType{Key: "other", Nodes: []tasktype.Node{{ID: "n", Actions: []string{"close"}, Plugins: review}}}
+	if is := s.Issues(other); len(is) != 0 {
+		t.Fatalf("other type: %v", is)
+	}
+
+	bind := map[string]tasktype.Binding{"user_ids": {From: tasktype.BindField, Value: "uid"}}
+	submit := tasktype.NodePlugin{Plugin: "gift", Actions: []string{"gift.submit"}, Bind: bind, On: map[string]string{"submitted": "stay", "succeeded": "close", "partial": "stay"}}
+	if is := s.pluginIssues(submit, ""); len(is) != 0 {
+		t.Fatalf("phase outcomes on the submitting node: %v", is)
+	}
+	// 只审批、不发起的节点没有单据结果
+	if is := s.pluginIssues(tasktype.NodePlugin{Plugin: "gift", Actions: []string{"gift.approve"}, On: map[string]string{"succeeded": "close"}}, ""); len(is) != 1 {
+		t.Fatalf("phase outcome without submit: %v", is)
+	}
+}
+
+// 同一任务里审批时，驳回必须退回发起节点。
+func TestInlineReviewMustGoBack(t *testing.T) {
+	s, err := New(nil, nil, nil, nil, nil, Plugin{Manifest: giftManifest(t), Requester: stubRequester{}, Reader: stubReader{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind := map[string]tasktype.Binding{"user_ids": {From: tasktype.BindField, Value: "uid"}}
+	def := func(rejected string) *tasktype.TaskType {
+		return &tasktype.TaskType{Key: "reminder", Nodes: []tasktype.Node{
+			{ID: "rm", Name: "RM 申请", Actions: []string{"close"}, Plugins: []tasktype.NodePlugin{{Plugin: "gift", Actions: []string{"gift.submit"}, Bind: bind, On: map[string]string{"submitted": "next"}}}},
+			{ID: "coe", Name: "COE 审批", Actions: []string{"transfer"}, Plugins: []tasktype.NodePlugin{{Plugin: "gift", Actions: []string{"gift.approve", "gift.reject"}, On: map[string]string{"approved": "close", "rejected": rejected}}}},
+		}}
+	}
+	if is := s.Issues(def("back")); len(is) != 0 {
+		t.Fatalf("valid: %v", is)
+	}
+	if is := s.Issues(def("close")); len(is) != 1 || is[0].Path != "nodes.1.plugins" || !strings.Contains(is[0].Message, "RM 申请") {
+		t.Fatalf("rejected: close: %v", is)
+	}
+}

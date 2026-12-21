@@ -36,6 +36,14 @@ var phases = map[string]Phase{"IN_PROGRESS": PhaseInProgress, "REJECTED": PhaseR
 // Open 报告单据是否还有后续动作（进行中，或被驳回等待重提）。
 func (p Phase) Open() bool { return p == PhaseInProgress || p == PhaseRejected }
 
+// Outcome 是单据结束时的结果名。发起申请的节点可以在 on 里用它配置来源任务的走向，如 succeeded: close。
+func (p Phase) Outcome() string { return phaseOutcomes[p] }
+
+var phaseOutcomes = map[Phase]string{PhaseSucceeded: "succeeded", PhasePartial: "partial", PhaseFailed: "failed", PhaseCanceled: "canceled"}
+
+// PhaseOutcomes 返回全部单据结果名，按阶段顺序（Admin 配置页用）。
+func PhaseOutcomes() []string { return []string{"succeeded", "partial", "failed", "canceled"} }
+
 // 动作的风险级别。commit 只能由人在界面上点击，不对 AI 开放。
 const (
 	RiskRead   = "read"

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -107,6 +108,50 @@ func (f *flow) claim(user string) {
 	}
 }
 
+// closeReason 返回来源任务上「已处理」按钮的禁用原因。
+func (f *flow) closeReason(user string) string {
+	f.t.Helper()
+	d, err := taskservicelogic.NewGetTaskLogic(rpctest.As(user), f.env.Svc).GetTask(&pb.TaskIdReq{Id: f.task})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, a := range d.Task.Actions {
+		if a.Key == "close" {
+			return a.DisabledReason
+		}
+	}
+	f.t.Fatal("no close action")
+	return ""
+}
+
+func (f *flow) taskStatus(user string, id int64) pb.TaskStatus {
+	f.t.Helper()
+	d, err := taskservicelogic.NewGetTaskLogic(rpctest.As(user), f.env.Svc).GetTask(&pb.TaskIdReq{Id: id})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return d.Task.Status
+}
+
+// historyHas 报告任务历史里是否有一条同时包含这些文字的记录。
+func (f *flow) historyHas(user string, id int64, words ...string) bool {
+	f.t.Helper()
+	d, err := taskservicelogic.NewGetTaskLogic(rpctest.As(user), f.env.Svc).GetTask(&pb.TaskIdReq{Id: id})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, h := range d.History {
+		ok := true
+		for _, w := range words {
+			ok = ok && strings.Contains(string(h.DetailJson), w)
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *flow) tick(d time.Duration) {
 	f.t.Helper()
 	f.env.Advance(d)
@@ -185,7 +230,14 @@ func TestGiftFullFlow(t *testing.T) {
 	_, err = f.invoke(alice, f.req("gift.approve", 0, v, nil, ""))
 	wantCode(t, err, codes.PermissionDenied)
 
-	// 驳回必须写原因；驳回后审批任务退回申请人
+	// 申请进行中：来源任务不能完结，按钮带原因，直接调用也被拒
+	if r := f.closeReason(alice); r == "" {
+		t.Fatal("close should be disabled while the request is open")
+	}
+	_, err = taskservicelogic.NewActTaskLogic(rpctest.As(alice), f.env.Svc).ActTask(&pb.ActTaskReq{Id: f.task, Action: "close"})
+	wantCode(t, err, codes.FailedPrecondition)
+
+	// 驳回必须写原因；驳回后审批任务完结，申请回到来源任务，由来源任务的处理人修改重提
 	if r, err := f.invoke(frank, f.req("gift.reject", 0, v, nil, " ")); err != nil || r.Result != pb.InvokeResult_INVOKE_RESULT_REJECTED {
 		t.Fatalf("reject without a reason: %v %v", r, err)
 	}
@@ -193,21 +245,34 @@ func TestGiftFullFlow(t *testing.T) {
 	if v.Phase != pb.Phase_PHASE_REJECTED {
 		t.Fatalf("after reject: %v", v)
 	}
-	back := f.find(alice, "vip_gift_request")
-	if back == nil || back.NodeId != "rm" || back.AssigneeId != alice || back.PluginActions[0].Action != "gift.resubmit" {
-		t.Fatalf("task was not returned to the applicant: %v", back)
+	if f.find(alice, "vip_gift_request") != nil || f.find(frank, "vip_gift_request") != nil {
+		t.Fatal("the review task should be closed after a rejection")
+	}
+	if f.find(alice, "vip_large_withdraw") == nil || f.closeReason(alice) == "" {
+		t.Fatal("the source task should stay open and still not closable")
+	}
+	if !f.historyHas(alice, f.task, "礼物申请被驳回", "套组不合适") {
+		t.Fatal("the rejection should be recorded on the source task")
 	}
 	v = f.get(alice, v.Ref)
 	if !slices.Equal(v.AllowedActions, []string{"gift.resubmit", "gift.withdraw"}) || dataOf(t, v).Note != "套组不合适" {
 		t.Fatalf("rejected view: %v", v)
 	}
+	if o, err := NewOpenActionLogic(rpctest.As(alice), f.env.Svc).OpenAction(&pb.OpenActionReq{Action: "gift.submit", Origin: &pb.Origin{TaskId: f.task}}); err != nil || o.Object.GetRef().GetId() != v.Ref.Id {
+		t.Fatalf("opening the source task's action should show the rejected request: %v %v", o, err)
+	}
+	_, err = f.invoke(bob, f.req("gift.resubmit", 0, v, nil, ""))
+	wantCode(t, err, codes.PermissionDenied)
 
-	// 重提：同一单号，内容版本加一；用旧版本操作会被拒
+	// 重提：同一单号，内容版本加一，生成新的审批任务；用旧版本操作会被拒
 	stale := v
 	id := v.Ref.Id
-	v = f.must(alice, f.req("gift.resubmit", 0, v, f.form(map[string]any{"gift_set_id": "000124"}), ""))
+	v = f.must(alice, f.req("gift.resubmit", f.task, v, f.form(map[string]any{"gift_set_id": "000124"}), ""))
 	if v.Ref.Id != id || v.Revision != 2 || v.Status != "pending_review" {
 		t.Fatalf("after resubmit: %v", v)
+	}
+	if f.find(grace, "vip_gift_request") == nil {
+		t.Fatal("resubmitting should create a new review task")
 	}
 	f.claim(grace)
 	_, err = f.invoke(grace, f.req("gift.approve", 0, stale, nil, ""))
@@ -245,6 +310,10 @@ func TestGiftFullFlow(t *testing.T) {
 	}
 	if calls, jobs := f.env.VipOps.Stats(); calls != 1 || jobs != 1 {
 		t.Fatalf("calls=%d jobs=%d", calls, jobs)
+	}
+	// 发放成功后来源任务按节点配置 succeeded: close 自动完结
+	if st := f.taskStatus(alice, f.task); st != pb.TaskStatus_TASK_STATUS_SOLVED {
+		t.Fatalf("source task should be closed after the gift was issued: %v", st)
 	}
 
 	// RM 的申请列表与 COE 的审批列表都能查到；来源任务也能查到
@@ -391,6 +460,13 @@ func TestPartialAndWithdraw(t *testing.T) {
 	if v.Phase != pb.Phase_PHASE_PARTIAL {
 		t.Fatalf("want partial: %v", v)
 	}
+	// 部分失败没有配置走向：来源任务留给处理人决定补发还是完结，此时已可以完结
+	if st := f.taskStatus(lead, src.Id); st == pb.TaskStatus_TASK_STATUS_SOLVED {
+		t.Fatal("partial should not close the source task")
+	}
+	if _, err := taskservicelogic.NewActTaskLogic(rpctest.As(lead), f.env.Svc).ActTask(&pb.ActTaskReq{Id: src.Id, Action: "close"}); err != nil {
+		t.Fatalf("close after partial: %v", err)
+	}
 
 	// 撤回：审批任务关闭，COE 不能再审批
 	w := f.must(alice, f.req("gift.submit", f.task, nil, f.form(nil), ""))
@@ -407,6 +483,51 @@ func TestPartialAndWithdraw(t *testing.T) {
 	}
 	// 撤回后可以重新申请
 	f.must(alice, f.req("gift.submit", f.task, nil, f.form(nil), ""))
+}
+
+// 驳回后在来源任务里撤回：审批任务早已完结，撤回后来源任务可以完结。
+func TestWithdrawRejected(t *testing.T) {
+	f := newFlow(t)
+	v := f.must(alice, f.req("gift.submit", f.task, nil, f.form(nil), ""))
+	f.claim(frank)
+	v = f.must(frank, f.req("gift.reject", 0, v, nil, "换个套组"))
+	_, err := f.invoke(frank, f.req("gift.withdraw", 0, v, nil, ""))
+	wantCode(t, err, codes.PermissionDenied)
+	v = f.must(alice, f.req("gift.withdraw", f.task, v, nil, ""))
+	if v.Phase != pb.Phase_PHASE_CANCELED || len(v.AllowedActions) != 0 {
+		t.Fatalf("after withdraw: %v", v)
+	}
+	if r := f.closeReason(alice); r != "" {
+		t.Fatalf("close should be allowed after the request ended: %s", r)
+	}
+	if _, err := taskservicelogic.NewActTaskLogic(rpctest.As(alice), f.env.Svc).ActTask(&pb.ActTaskReq{Id: f.task, Action: "close"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 完结任务和提交申请同时到达：要么任务完结、申请失败，要么申请成功、完结被拒，不会留下任务已关、申请还在审批的情况。
+func TestCloseRacesSubmit(t *testing.T) {
+	for i := range 5 {
+		f := newFlow(t)
+		var wg sync.WaitGroup
+		var submitErr, closeErr error
+		var out *pb.InvokeActionResp
+		r := f.req("gift.submit", f.task, nil, f.form(nil), "")
+		wg.Add(2)
+		go func() { defer wg.Done(); out, submitErr = f.invoke(alice, r) }()
+		go func() {
+			defer wg.Done()
+			_, closeErr = taskservicelogic.NewActTaskLogic(rpctest.As(alice), f.env.Svc).ActTask(&pb.ActTaskReq{Id: f.task, Action: "close"})
+		}()
+		wg.Wait()
+		submitted := submitErr == nil && out.GetObject() != nil
+		if submitted == (closeErr == nil) {
+			t.Fatalf("round %d: submit=%v (%v) close=%v", i, submitted, submitErr, closeErr)
+		}
+		if submitted {
+			wantCode(t, closeErr, codes.FailedPrecondition)
+		}
+	}
 }
 
 // 表单选项走同一个网关；没有启用的动作、别人的任务都不能调用。
@@ -486,5 +607,90 @@ func TestNotifyPullsSyncForward(t *testing.T) {
 	}
 	if err := plugins.Notify(ctx, "gift", "GR-missing"); err == nil {
 		t.Fatal("unknown object accepted")
+	}
+}
+
+// 同一任务里审批（vip_gift_reminder：RM 申请 → COE 审批）：不另建审批任务；驳回退回 RM，重提回到 COE；通过即完结。
+func TestReviewInSameTask(t *testing.T) {
+	f := newFlow(t)
+	push := func(key string) int64 {
+		t.Helper()
+		if _, err := f.env.Sources.Push(rpctest.As(alice), source.Envelope{TaskType: "vip_gift_reminder", Key: key, Op: source.OpUpsert,
+			OccurredAt: f.env.Now().UnixMilli(), Fields: []byte(`{"uid":"10000001","site_id":"BYBIT","reason":"客户下周生日"}`)}); err != nil {
+			t.Fatal(err)
+		}
+		return f.find(alice, "vip_gift_reminder").Id
+	}
+	get := func(user string, id int64) *pb.TaskDetail {
+		t.Helper()
+		d, err := taskservicelogic.NewGetTaskLogic(rpctest.As(user), f.env.Svc).GetTask(&pb.TaskIdReq{Id: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	claim := func(user string, id int64) {
+		t.Helper()
+		if _, err := taskservicelogic.NewClaimTaskLogic(rpctest.As(user), f.env.Svc).ClaimTask(&pb.TaskIdReq{Id: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := push("G1")
+
+	// 提交后任务进入 COE 审批节点等待认领，没有另建审批任务；任务字段仍是信号本身的数据
+	v := f.must(alice, f.req("gift.submit", id, nil, f.form(nil), ""))
+	if d := get(alice, id).Task; d.NodeId != "coe" || d.Status != pb.TaskStatus_TASK_STATUS_UNASSIGNED || v.FlowTaskId != id {
+		t.Fatalf("after submit: node=%s status=%v flow=%d", d.NodeId, d.Status, v.FlowTaskId)
+	}
+	if f.find(frank, "vip_gift_request") != nil {
+		t.Fatal("no separate review task should be created")
+	}
+	claim(frank, id)
+	if c := f.get(frank, v.Ref); !slices.Equal(c.AllowedActions, []string{"gift.approve", "gift.reject"}) {
+		t.Fatalf("coe actions: %v", c.AllowedActions) // COE 是任务的当前处理人，但不能替申请人重提或撤回
+	}
+	if d := get(frank, id); d.Task.PluginActions[0].Action != "gift.review" {
+		t.Fatalf("coe task buttons: %v", d.Task.PluginActions)
+	}
+
+	// 驳回：任务退回 RM 节点，交给上次处理的 alice
+	v = f.must(frank, f.req("gift.reject", 0, v, nil, "换个套组"))
+	if d := get(alice, id).Task; d.NodeId != "rm" || d.AssigneeId != alice || d.Status != pb.TaskStatus_TASK_STATUS_PENDING {
+		t.Fatalf("after reject: %v %s %v", d.NodeId, d.AssigneeId, d.Status)
+	}
+	if !slices.Equal(f.get(alice, v.Ref).AllowedActions, []string{"gift.resubmit", "gift.withdraw"}) || len(f.get(frank, v.Ref).AllowedActions) != 0 {
+		t.Fatal("allowed actions after reject")
+	}
+	if _, err := taskservicelogic.NewActTaskLogic(rpctest.As(alice), f.env.Svc).ActTask(&pb.ActTaskReq{Id: id, Action: "close"}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("close while rejected: %v", err)
+	}
+
+	// 重提：回到 COE 审批节点，仍是同一个任务
+	v = f.must(alice, f.req("gift.resubmit", id, v, f.form(map[string]any{"gift_set_id": "000124"}), ""))
+	if d := get(alice, id).Task; d.NodeId != "coe" || v.FlowTaskId != id || v.Revision != 2 {
+		t.Fatalf("after resubmit: %v %d", d.NodeId, v.FlowTaskId)
+	}
+	claim(frank, id)
+	v = f.must(frank, f.req("gift.approve", 0, v, nil, ""))
+	if d := get(alice, id).Task; d.Status != pb.TaskStatus_TASK_STATUS_SOLVED {
+		t.Fatalf("approve should close the task: %v", d.Status)
+	}
+	f.tick(61 * time.Minute)
+	if v = f.get(alice, v.Ref); v.Phase != pb.Phase_PHASE_SUCCEEDED {
+		t.Fatalf("result: %v", v)
+	}
+	if f.find(frank, "vip_gift_request") != nil {
+		t.Fatal("no separate review task at any point")
+	}
+
+	// 审批中撤回：任务退回 RM 节点，之后可以完结
+	id2 := push("G2")
+	w := f.must(alice, f.req("gift.submit", id2, nil, f.form(nil), ""))
+	w = f.must(alice, f.req("gift.withdraw", 0, w, nil, ""))
+	if d := get(alice, id2).Task; w.Phase != pb.Phase_PHASE_CANCELED || d.NodeId != "rm" || d.AssigneeId != alice {
+		t.Fatalf("after withdraw: %v %s %s", w.Phase, d.NodeId, d.AssigneeId)
+	}
+	if _, err := taskservicelogic.NewActTaskLogic(rpctest.As(alice), f.env.Svc).ActTask(&pb.ActTaskReq{Id: id2, Action: "close"}); err != nil {
+		t.Fatalf("close after withdraw: %v", err)
 	}
 }

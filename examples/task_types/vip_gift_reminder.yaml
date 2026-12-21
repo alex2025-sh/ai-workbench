@@ -1,0 +1,46 @@
+# VIP 礼物申请提醒：上游推送「该给这位 VIP 送礼了」的信号（如生日临近、升级、流失预警），提醒专属 RM 申请礼物。
+# 审批就在这个任务里：RM 提交后任务进入 COE 审批节点；驳回退回 RM 修改重提；COE 通过后任务完结，
+# 由 Bywork 在 VipOps 建单，发放结果在申请单里查看并私聊通知 RM。不另建 vip_gift_request 审批任务。
+key: vip_gift_reminder
+namespace: cs_vip
+name: VIP 礼物申请提醒
+description: 上游推送需要送礼的 VIP 客户，RM 申请礼物，COE 审批。
+priority: P2
+
+source: { kind: api }
+
+fields:
+  - { name: uid, label: 用户 UID, pii: mask_middle }
+  - { name: site_id, label: 站点 }
+  - { name: vip_level, label: VIP 等级 }
+  - { name: reason, label: 提醒原因 }
+  - { name: event_at, label: 事件时间, type: datetime }
+
+card:
+  title: "为 VIP 客户申请礼物：{reason}"
+  fields: [uid, vip_level, reason, event_at]
+
+nodes:
+  - id: rm
+    name: RM 申请
+    assignee: { kind: relation, relation: vip_rm, field: uid, fallback: lead@example.com }
+    actions: [close, no_response, snooze, transfer]
+    lark: true
+    plugins:
+      - plugin: gift
+        actions: [gift.submit]
+        bind:
+          user_ids: { from: field, value: uid }
+          site_id: { from: field, value: site_id }
+          job_name: { from: template, value: "VIP 礼物 {uid}", editable: true }
+          remark: { from: template, value: "{reason}", editable: true }
+        on: { submitted: next } # 提交后进入 COE 审批节点
+  - id: coe
+    name: COE 审批
+    assignee: { kind: claim, chat: oc_coe_review, remind_after: 2h }
+    actions: [transfer]
+    lark: true
+    plugins:
+      - plugin: gift
+        actions: [gift.review, gift.approve, gift.reject]
+        on: { approved: close, rejected: back } # 通过即完结；驳回退回 RM 修改重提

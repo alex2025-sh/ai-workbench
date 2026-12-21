@@ -1,5 +1,6 @@
-# 礼物申请的审批流程。任务由插件网关创建（不需要任何人推送）：RM 提交后直接进入 COE 审批；
-# 驳回退回申请人修改，重提后再进入 COE 审批；通过后任务完结，由 Bywork 在 VipOps 建单。
+# 礼物申请的审批流程。任务由插件网关创建（不需要任何人推送）：RM 在原任务里提交后进入 COE 审批。
+# 审批任务只是申请单「待 COE 审批」这一步的视图：通过、驳回或申请人撤回时任务完结。
+# 驳回回到发起申请的原任务，由原任务的处理人修改后重提，重提生成新的审批任务；通过后由 Bywork 在 VipOps 建单。
 key: vip_gift_request
 namespace: cs_vip
 name: VIP 礼物申请审批
@@ -24,15 +25,6 @@ card:
   fields: [uids, remark, distribution_date, applicant, request_id]
 
 nodes:
-  - id: rm
-    name: RM 修改
-    assignee: { kind: field, field: applicant, fallback: lead@example.com }
-    actions: [transfer]
-    lark: true
-    plugins:
-      - plugin: gift
-        actions: [gift.resubmit]
-        on: { submitted: next }
   - id: coe
     name: COE 审批
     assignee: { kind: claim, chat: oc_coe_review, remind_after: 2h }
@@ -41,4 +33,4 @@ nodes:
     plugins:
       - plugin: gift
         actions: [gift.review, gift.approve, gift.reject]
-        on: { approved: close, rejected: back }
+        on: { approved: close, rejected: close }

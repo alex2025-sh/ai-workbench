@@ -157,7 +157,7 @@ function Request({ obj, services, onAgain }: { obj: ObjectView<Data>; services: 
             <Button type="primary" loading={invoke.isPending}>{changed.length > 0 ? '按修改后的内容通过' : '通过'}</Button>
           </Popconfirm>
         )}
-        {can('gift.reject') && <Button danger disabled={invoke.isPending} onClick={() => void run('gift.reject', '已驳回，退回申请人', false)}>驳回</Button>}
+        {can('gift.reject') && <Button danger disabled={invoke.isPending} onClick={() => void run('gift.reject', '已驳回，申请回到发起它的任务', false)}>驳回</Button>}
         {can('gift.resubmit') && <Button type="primary" loading={invoke.isPending} onClick={() => void run('gift.resubmit', '已重新提交，等待 COE 审批', true)}>重新提交</Button>}
         {can('gift.withdraw') && (
           <Popconfirm title="确认撤回这张申请？" okText="撤回" cancelText="不撤回" onConfirm={() => run('gift.withdraw', '已撤回', false)}>

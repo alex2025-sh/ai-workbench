@@ -116,7 +116,7 @@ plugins:
     bind:                              # 动作参数 → 取值，在服务端求值
       user_ids: { from: field, value: uid }
       remark: { from: template, value: "净提现 {net_withdraw}", editable: true }
-    on: { submitted: stay }            # 动作结果 → stay / next / back / close，缺省 stay
+    on: { submitted: stay, succeeded: close }  # 动作结果或单据结果（succeeded/partial/failed/canceled）→ stay / next / back / close，缺省 stay
 ```
 
 `from` 可以是 `field`、`template`、`const`、`user`。没有 `editable` 的参数只读，用户和审批人都改不了。发布时校验插件、动作、参数、结果是否存在，以及必填参数是否绑定。接入说明见 [plugin-demo.md](plugin-demo.md)。

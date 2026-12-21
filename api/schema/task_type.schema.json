@@ -509,7 +509,7 @@
         },
         "on": {
           "type": "object",
-          "description": "动作结果 → 任务走向，缺省 stay。",
+          "description": "动作结果 → 任务走向，缺省 stay。发起申请的节点还可以用单据结果 succeeded / partial / failed / canceled（单据结束时推动任务）。",
           "additionalProperties": {
             "enum": [
               "stay",

@@ -34,6 +34,12 @@ now="$(date +%s)"
 push demo-1 "{\"uid\":\"10000001\",\"site_id\":\"BYBIT\",\"vip_level\":\"VIP 3\",\"net_withdraw\":\"52000.10\",\"coin\":\"USDT\",\"detected_at\":\"$now\"}"
 push demo-2 "{\"uid\":\"10000002\",\"vip_level\":\"VIP 2\",\"net_withdraw\":\"18800.00\",\"coin\":\"USDT\",\"detected_at\":\"$now\"}"
 push demo-3 "{\"uid\":\"10000004\",\"site_id\":\"EU\",\"vip_level\":\"VIP 1\",\"net_withdraw\":\"9100.50\",\"coin\":\"USDT\",\"detected_at\":\"$now\"}"
+remind() {
+  curl -sf -o /dev/null -H 'Content-Type: application/json' -H 'X-Dev-User: ops@example.com' \
+    http://127.0.0.1:8088/byai_platform/api/v1/ingest/push \
+    -d "{\"task_type\":\"vip_gift_reminder\",\"key\":\"$1\",\"op\":\"upsert\",\"occurred_at\":\"$(date +%s)000\",\"fields_json\":\"$(printf '%s' "$2" | base64 | tr -d '\n')\"}"
+}
+remind gift-1 "{\"uid\":\"10000001\",\"site_id\":\"BYBIT\",\"vip_level\":\"VIP 3\",\"reason\":\"客户下周生日\",\"event_at\":\"$now\"}"
 echo
 echo "demo 后端已就绪。打开前端后在右上角切换身份：rm.alice（RM）、coe.frank（COE）、ops（Admin）"
 wait

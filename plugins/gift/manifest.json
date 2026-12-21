@@ -19,7 +19,7 @@
     { "key": "gift.review", "label": "审批", "risk": "read", "expose": ["task"], "handler": "request:view", "view": "request" },
     { "key": "gift.approve", "label": "通过", "risk": "commit", "expose": ["panel"], "handler": "request:approve", "view": "request", "outcome": "approved" },
     { "key": "gift.reject", "label": "驳回", "risk": "commit", "expose": ["panel"], "handler": "request:reject", "view": "request", "outcome": "rejected" },
-    { "key": "gift.resubmit", "label": "修改重提", "risk": "commit", "expose": ["task", "panel"], "handler": "request:resubmit", "view": "request", "outcome": "submitted" },
+    { "key": "gift.resubmit", "label": "修改重提", "risk": "commit", "expose": ["panel"], "handler": "request:resubmit", "view": "request", "outcome": "submitted" },
     { "key": "gift.withdraw", "label": "撤回", "risk": "commit", "expose": ["panel"], "handler": "request:withdraw", "view": "request" },
     { "key": "gift.options", "label": "表单选项", "risk": "read", "expose": ["panel"], "handler": "connector:read" }
   ],

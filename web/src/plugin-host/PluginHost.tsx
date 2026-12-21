@@ -5,7 +5,7 @@
 import { CloseOutlined, DoubleRightOutlined } from '@ant-design/icons';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, App as AntApp, Button, Grid, Space, Spin, Tabs, Tooltip, Typography } from 'antd';
-import { Component, createContext, lazy, Suspense, useCallback, useContext, useMemo, useState, type ComponentType, type ReactNode } from 'react';
+import { Component, createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
 import { pluginApi } from '../api/plugins';
 import type { Manifest } from '../api/types';
 import type { ObjectRef, PluginProps, PluginServices } from '../plugin-sdk';
@@ -90,6 +90,21 @@ function Inner({ user, children }: { user: string; children: ReactNode }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const screens = Grid.useBreakpoint();
   const qc = useQueryClient();
+
+  // 别人改了单据（COE 驳回、后台发放完成）时，轮询拿到的版本会变：通知任务页一起刷新，任务历史和按钮跟着更新
+  useEffect(() => {
+    const seen = new Map<string, number>();
+    return qc.getQueryCache().subscribe((e) => {
+      const key = e.query.queryKey;
+      if (e.type !== 'updated' || key[0] !== 'plugin' || key[1] !== 'object') return;
+      const v = (e.query.state.data as { version?: number | string } | undefined)?.version;
+      if (v === undefined) return;
+      const id = JSON.stringify(key);
+      const before = seen.get(id);
+      seen.set(id, Number(v));
+      if (before !== undefined && before !== Number(v)) setChanges((n) => n + 1);
+    });
+  }, [qc]);
 
   const show = useCallback((t: Tab) => {
     // 同一个标签可能早就打开过：单据在这期间会被别人改变，重新打开时一律取最新的

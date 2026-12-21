@@ -78,7 +78,30 @@ func (s *Service) Issues(t *tasktype.TaskType) []tasktype.Issue {
 			out = append(out, s.pluginIssues(np, fmt.Sprintf("nodes.%d.plugins.%d", i, j))...)
 		}
 	}
+	out = append(out, s.flowIssues(t)...)
+	out = append(out, s.inlineIssues(t)...)
 	slices.SortStableFunc(out, func(a, b tasktype.Issue) int { return strings.Compare(a.Path, b.Path) })
+	return out
+}
+
+// flowIssues 校验插件的审批流程任务类型：审批任务只是单据某一步的视图，随单据通过、驳回或撤回而完结，
+// 所以节点上不能配置「已处理」「无需处理」，否则任务关了、单据还停在待审批。
+func (s *Service) flowIssues(t *tasktype.TaskType) []tasktype.Issue {
+	var out []tasktype.Issue
+	for _, k := range s.keys {
+		m := s.plugins[k].m
+		if m.Object == nil || m.Object.Flow.TaskType != t.Key {
+			continue
+		}
+		for i, n := range t.Nodes {
+			for _, a := range []string{tasktype.ActionClose, tasktype.ActionNoResponse} {
+				if n.Has(a) {
+					out = append(out, tasktype.Issue{Path: fmt.Sprintf("nodes.%d.actions", i),
+						Message: fmt.Sprintf("这是「%s」的审批流程，任务随单据结束，节点不能启用 %s", m.Object.Name, a)})
+				}
+			}
+		}
+	}
 	return out
 }
 
@@ -103,6 +126,11 @@ func (s *Service) pluginIssues(np tasktype.NodePlugin, p string) []tasktype.Issu
 		}
 		if a.Outcome != "" {
 			outcomes[a.Outcome] = true
+		}
+		if a.Handler == HandlerSubmit { // 发起申请的节点还能按单据的最终结果推动任务
+			for _, o := range PhaseOutcomes() {
+				outcomes[o] = true
+			}
 		}
 		for _, pr := range a.Params {
 			params[pr.Name] = true
@@ -138,4 +166,33 @@ func (s *Service) enabled(n tasktype.Node, key string) (tasktype.NodePlugin, err
 		return np, fmt.Errorf("%w: %w", task.ErrState, ErrMisconfigured)
 	}
 	return np, nil
+}
+
+// inlineIssues 校验「同一任务里审批」的配置：发起节点提交后进入下一个节点、且那个节点负责通过时，
+// 驳回必须退回发起节点（rejected: back），否则任务随驳回完结，申请人就没有地方修改重提了。
+func (s *Service) inlineIssues(t *tasktype.TaskType) []tasktype.Issue {
+	var out []tasktype.Issue
+	for i, n := range t.Nodes {
+		next, ok := t.Next(n.ID)
+		if !ok {
+			continue
+		}
+		for _, np := range n.Plugins {
+			e := s.plugins[np.Plugin]
+			if e == nil || e.m.Object == nil || !s.handles(n, np.Plugin, HandlerSubmit) || !s.handles(next, np.Plugin, HandlerApprove) {
+				continue
+			}
+			submit, _ := e.m.byHandler(HandlerSubmit)
+			if np.On[submit.Outcome] != tasktype.MoveNext {
+				continue
+			}
+			review, _ := pluginOn(next, np.Plugin)
+			reject, ok := e.m.byHandler(HandlerReject)
+			if ok && slices.Contains(review.Actions, reject.Key) && review.On[reject.Outcome] != tasktype.MoveBack {
+				out = append(out, tasktype.Issue{Path: fmt.Sprintf("nodes.%d.plugins", i+1),
+					Message: fmt.Sprintf("「%s」在本任务里审批：「%s」后必须退回「%s」，申请人才能修改重提", e.m.Object.Name, reject.Label, n.Name)})
+			}
+		}
+	}
+	return out
 }

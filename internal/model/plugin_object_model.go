@@ -21,6 +21,8 @@ type (
 		FindOneForUpdate(ctx context.Context, id uint64) (*PluginObject, error)
 		// LatestByTask 返回任务关联（发起或审批）的最新单据。
 		LatestByTask(ctx context.Context, pluginKey string, taskID uint64) (*PluginObject, error)
+		// OpenByOrigin 返回从这个任务发起、还没有结束（进行中或已驳回）的最新单据，不分插件。
+		OpenByOrigin(ctx context.Context, taskID uint64) (*PluginObject, error)
 		// List 返回单据列表，新的在前。
 		List(ctx context.Context, f PluginObjectFilter) ([]*PluginObject, error)
 		// DueSync 返回到期待处理的单据 id。
@@ -77,6 +79,10 @@ const byTask = "(`origin_task_id` = ? or `flow_task_id` = ? or `id` in (select `
 func (m *customPluginObjectModel) LatestByTask(ctx context.Context, pluginKey string, taskID uint64) (*PluginObject, error) {
 	return m.one(ctx, fmt.Sprintf("select %s from %s where `plugin_key` = ? and %s order by `id` desc limit 1", pluginObjectRows, m.table, byTask),
 		pluginKey, taskID, taskID, taskID)
+}
+
+func (m *customPluginObjectModel) OpenByOrigin(ctx context.Context, taskID uint64) (*PluginObject, error) {
+	return m.one(ctx, fmt.Sprintf("select %s from %s where `origin_task_id` = ? and `phase` in (1, 2) order by `id` desc limit 1", pluginObjectRows, m.table), taskID)
 }
 
 func (m *customPluginObjectModel) List(ctx context.Context, f PluginObjectFilter) ([]*PluginObject, error) {

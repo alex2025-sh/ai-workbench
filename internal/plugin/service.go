@@ -224,10 +224,19 @@ func (s *Service) Labels(n tasktype.Node) ([]string, []Move) {
 			if m := np.On[a.Outcome]; a.Outcome != "" && m != "" && m != tasktype.MoveStay {
 				moves = append(moves, Move{Label: a.Label, Move: m})
 			}
+			if e := s.plugins[np.Plugin]; a.Handler == HandlerSubmit && e.m.Object != nil { // 单据结束时的走向，如发放成功后完结
+				for _, p := range []Phase{PhaseSucceeded, PhasePartial, PhaseFailed, PhaseCanceled} {
+					if m := np.On[p.Outcome()]; m != "" && m != tasktype.MoveStay {
+						moves = append(moves, Move{Label: e.m.Object.Name + phaseLabels[p], Move: m})
+					}
+				}
+			}
 		}
 	}
 	return labels, moves
 }
+
+var phaseLabels = map[Phase]string{PhaseSucceeded: "成功", PhasePartial: "部分失败", PhaseFailed: "失败", PhaseCanceled: "撤回"}
 
 // source 是发起动作的任务与它所在的节点。
 type source struct {
@@ -533,15 +542,12 @@ func (s *Service) view(ctx context.Context, c Caller, o *model.PluginObject, his
 		return nil, fmt.Errorf("%w: plugin %s", ErrNotFound, o.PluginKey)
 	}
 	v := &ObjectView{PluginObject: o, StatusLabel: m.Object.Statuses[o.Status].Label}
-	var flow *source
-	if Phase(o.Phase).Open() && o.FlowTaskId > 0 {
-		var err error
-		if flow, err = s.source(ctx, Origin{TaskID: int64(o.FlowTaskId)}); err != nil {
-			return nil, err
-		}
+	flow, origin, err := s.sources(ctx, o)
+	if err != nil {
+		return nil, err
 	}
 	for _, a := range m.Actions {
-		if r, ok := rules[a.Handler]; ok && s.allowed(r, a, o, flow, c) == nil {
+		if r, ok := rules[a.Handler]; ok && s.allowed(r, a, o, flow, origin, c) == nil {
 			v.Allowed = append(v.Allowed, a.Key)
 		}
 	}

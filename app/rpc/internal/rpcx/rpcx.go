@@ -142,10 +142,23 @@ func Summary(ctx context.Context, s *svc.ServiceContext, t *task.Task, c Caller)
 	if err != nil {
 		return nil, err
 	}
-	return summary(s, def, t, p), nil
+	blocked, err := blocking(ctx, s, def, t, p)
+	if err != nil {
+		return nil, err
+	}
+	return summary(s, def, t, p, blocked), nil
 }
 
-func summary(s *svc.ServiceContext, def *tasktype.TaskType, t *task.Task, p Perms) *pb.TaskSummary {
+// blocking 返回任务现在不能完结的原因（还有未结束的申请单）。只在调用人能操作、节点有完结类动作且用到插件时查询。
+func blocking(ctx context.Context, s *svc.ServiceContext, def *tasktype.TaskType, t *task.Task, p Perms) (string, error) {
+	node, _, ok := def.Node(t.NodeID)
+	if !ok || !p.Act || len(node.Plugins) == 0 || !(node.Has(tasktype.ActionClose) || node.Has(tasktype.ActionNoResponse)) {
+		return "", nil
+	}
+	return s.Plugins.Blocking(ctx, t.ID)
+}
+
+func summary(s *svc.ServiceContext, def *tasktype.TaskType, t *task.Task, p Perms, blocked string) *pb.TaskSummary {
 	vals := tasktype.DecodeValues(t.Fields)
 	out := &pb.TaskSummary{
 		Id: t.ID, TaskTypeKey: t.TaskType, TaskTypeName: def.Name, TaskTypeVersion: int32(t.TypeVersion), BizKey: t.BizKey,
@@ -183,6 +196,8 @@ func summary(s *svc.ServiceContext, def *tasktype.TaskType, t *task.Task, p Perm
 		}
 		o := &pb.ActionOption{Key: a, Label: ActionLabels[a]}
 		switch a {
+		case tasktype.ActionClose, tasktype.ActionNoResponse:
+			o.DisabledReason = blocked
 		case tasktype.ActionSnooze:
 			for _, d := range node.SnoozeOptions() {
 				if v, err := tasktype.ParseDuration(d); err == nil {
@@ -220,8 +235,12 @@ func Detail(ctx context.Context, s *svc.ServiceContext, t *task.Task, c Caller) 
 	if err != nil {
 		return nil, err
 	}
+	blocked, err := blocking(ctx, s, def, t, p)
+	if err != nil {
+		return nil, err
+	}
 	out := &pb.TaskDetail{
-		Task:              summary(s, def, t, p),
+		Task:              summary(s, def, t, p, blocked),
 		CanUpdatePriority: !t.Status.IsTerminal() && ((t.AssigneeID != "" && t.AssigneeID == c.User) || c.Admin),
 	}
 	out.ReadOnly = !p.Act && !p.Claim && !p.Transfer

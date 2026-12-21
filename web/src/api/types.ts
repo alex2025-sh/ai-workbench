@@ -45,6 +45,7 @@ export interface ActionOption {
   url: string;
   next_node_name: string;
   prev_node_name: string; // return：上一个节点
+  disabled_reason?: string; // 非空时不可用，如还有未结束的申请单时不能完结
 }
 
 export interface TaskSummary {

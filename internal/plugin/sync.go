@@ -147,7 +147,10 @@ func (s *Service) syncOne(ctx context.Context, id uint64) error {
 		if err := s.log(ctx, session, cur, fmt.Sprintf("sys:%d:finished", cur.Id), sysFinished, systemActor, int64(cur.FlowTaskId), "", resultDone, label); err != nil {
 			return err
 		}
-		return s.notifyOwner(ctx, session, e, cur, e.m.Object.Name+label, kick)
+		if err := s.notifyOwner(ctx, session, e, cur, e.m.Object.Name+label, kick); err != nil {
+			return err
+		}
+		return s.originFinish(ctx, session, e, cur, phase, kick)
 	})
 }
 

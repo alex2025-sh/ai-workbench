@@ -28,6 +28,7 @@ nodes:
     plugins:
       - plugin: gift
         actions: [gift.submit]
+        on: { submitted: stay, succeeded: close } # 申请进行中不能完结任务；发放成功后任务自动完结
         bind:
           user_ids: { from: field, value: uid }
           site_id: { from: field, value: site_id }

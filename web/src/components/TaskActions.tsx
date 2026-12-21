@@ -30,6 +30,7 @@ interface Op {
   menu?: MenuProps['items']; // 二级选择（推迟时长）
   onMenu?: (key: string) => void;
   tooltip?: string;
+  disabled?: boolean; // 不可用，原因放在 tooltip
 }
 
 export function TaskActions(props: {
@@ -92,10 +93,11 @@ export function TaskActions(props: {
   for (const o of t.actions ?? []) {
     switch (o.key) {
       case 'close':
-        ops.push({ key: o.key, label: o.label, primary: ops.length === 0, run: () => confirm(o, '任务将以「已处理」完结。') });
+        ops.push({ key: o.key, label: o.label, primary: ops.length === 0 && !o.disabled_reason, disabled: !!o.disabled_reason, tooltip: o.disabled_reason || undefined,
+          run: () => confirm(o, '任务将以「已处理」完结。') });
         break;
       case 'no_response':
-        ops.push({ key: o.key, label: o.label, run: () => confirm(o, '任务将以「无需处理」完结。') });
+        ops.push({ key: o.key, label: o.label, disabled: !!o.disabled_reason, tooltip: o.disabled_reason || undefined, run: () => confirm(o, '任务将以「无需处理」完结。') });
         break;
       case 'snooze':
         ops.push({
@@ -132,7 +134,7 @@ export function TaskActions(props: {
         type={op.primary ? 'primary' : 'default'}
         danger={op.danger}
         loading={busy === op.key}
-        disabled={!!busy && busy !== op.key}
+        disabled={op.disabled || (!!busy && busy !== op.key)}
         onClick={op.run}
       >
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{op.label}</span>
@@ -159,10 +161,10 @@ export function TaskActions(props: {
   const limit = props.layout === 'card' ? (props.inline ?? 3) : ops.length;
   const shown = ops.slice(0, limit);
   const more = ops.slice(limit);
-  const moreItems: MenuProps['items'] = more.flatMap((op) =>
+  const moreItems: MenuProps['items'] = more.map((op) =>
     op.menu
-      ? [{ key: op.key, label: op.label, children: op.menu.map((m) => ({ ...m!, key: `${op.key}:${String(m!.key)}` })) }]
-      : [{ key: op.key, label: op.label }],
+      ? { key: op.key, label: op.label, children: op.menu.map((m) => ({ ...m!, key: `${op.key}:${String(m!.key)}` })) }
+      : { key: op.key, label: op.disabled && op.tooltip ? <Tooltip title={op.tooltip}>{op.label}</Tooltip> : op.label, disabled: op.disabled },
   );
 
   return (

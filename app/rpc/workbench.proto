@@ -288,6 +288,7 @@ message ActionOption {
   string url = 4;                // link：渲染后的链接
   string next_node_name = 5;     // escalate：下一个节点
   string prev_node_name = 6;     // return：上一个节点，退回时必须填写原因
+  string disabled_reason = 7;    // 非空时按钮不可用，如 close / no_response 在还有未结束的申请单时
 }
 
 message TaskSummary {

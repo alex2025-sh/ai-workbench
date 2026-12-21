@@ -1709,15 +1709,16 @@ func (x *Card) GetLink() *KV {
 
 // 调用人在当前节点可以执行的动作
 type ActionOption struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"` // close / no_response / snooze / escalate / return / link
-	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	SnoozeMs      []int64                `protobuf:"varint,3,rep,packed,name=snooze_ms,json=snoozeMs,proto3" json:"snooze_ms,omitempty"`       // snooze：可选的推迟时长
-	Url           string                 `protobuf:"bytes,4,opt,name=url,proto3" json:"url,omitempty"`                                         // link：渲染后的链接
-	NextNodeName  string                 `protobuf:"bytes,5,opt,name=next_node_name,json=nextNodeName,proto3" json:"next_node_name,omitempty"` // escalate：下一个节点
-	PrevNodeName  string                 `protobuf:"bytes,6,opt,name=prev_node_name,json=prevNodeName,proto3" json:"prev_node_name,omitempty"` // return：上一个节点，退回时必须填写原因
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Key            string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"` // close / no_response / snooze / escalate / return / link
+	Label          string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	SnoozeMs       []int64                `protobuf:"varint,3,rep,packed,name=snooze_ms,json=snoozeMs,proto3" json:"snooze_ms,omitempty"`           // snooze：可选的推迟时长
+	Url            string                 `protobuf:"bytes,4,opt,name=url,proto3" json:"url,omitempty"`                                             // link：渲染后的链接
+	NextNodeName   string                 `protobuf:"bytes,5,opt,name=next_node_name,json=nextNodeName,proto3" json:"next_node_name,omitempty"`     // escalate：下一个节点
+	PrevNodeName   string                 `protobuf:"bytes,6,opt,name=prev_node_name,json=prevNodeName,proto3" json:"prev_node_name,omitempty"`     // return：上一个节点，退回时必须填写原因
+	DisabledReason string                 `protobuf:"bytes,7,opt,name=disabled_reason,json=disabledReason,proto3" json:"disabled_reason,omitempty"` // 非空时按钮不可用，如 close / no_response 在还有未结束的申请单时
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ActionOption) Reset() {
@@ -1788,6 +1789,13 @@ func (x *ActionOption) GetNextNodeName() string {
 func (x *ActionOption) GetPrevNodeName() string {
 	if x != nil {
 		return x.PrevNodeName
+	}
+	return ""
+}
+
+func (x *ActionOption) GetDisabledReason() string {
+	if x != nil {
+		return x.DisabledReason
 	}
 	return ""
 }
@@ -3898,14 +3906,15 @@ const file_workbench_proto_rawDesc = "" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x1b\n" +
 	"\tnode_name\x18\x02 \x01(\tR\bnodeName\x12(\n" +
 	"\x06fields\x18\x03 \x03(\v2\x10.workbench.v1.KVR\x06fields\x12$\n" +
-	"\x04link\x18\x04 \x01(\v2\x10.workbench.v1.KVR\x04link\"\xb1\x01\n" +
+	"\x04link\x18\x04 \x01(\v2\x10.workbench.v1.KVR\x04link\"\xda\x01\n" +
 	"\fActionOption\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x1b\n" +
 	"\tsnooze_ms\x18\x03 \x03(\x03R\bsnoozeMs\x12\x10\n" +
 	"\x03url\x18\x04 \x01(\tR\x03url\x12$\n" +
 	"\x0enext_node_name\x18\x05 \x01(\tR\fnextNodeName\x12$\n" +
-	"\x0eprev_node_name\x18\x06 \x01(\tR\fprevNodeName\"\x86\x06\n" +
+	"\x0eprev_node_name\x18\x06 \x01(\tR\fprevNodeName\x12'\n" +
+	"\x0fdisabled_reason\x18\a \x01(\tR\x0edisabledReason\"\x86\x06\n" +
 	"\vTaskSummary\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\"\n" +
 	"\rtask_type_key\x18\x02 \x01(\tR\vtaskTypeKey\x12$\n" +

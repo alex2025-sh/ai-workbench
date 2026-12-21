@@ -36,6 +36,9 @@ type Store struct {
 	Notify  *notify.Dispatcher
 	Now     func() time.Time
 	TaskURL func(id int64) string // 工作台任务详情的地址，写进 Lark 卡片的按钮
+	// Guard 在锁住任务行之后、应用事件之前调用，返回错误则拒绝这次事件。
+	// 插件网关用它阻止「还有未结束的单据时完结发起它的任务」：在同一个事务里检查，和提交申请互斥。
+	Guard func(ctx context.Context, session sqlx.Session, t *Task, ev Event) error
 }
 
 // NewStore 创建 Store。
@@ -141,6 +144,11 @@ func (s *Store) DoTx(ctx context.Context, session sqlx.Session, id int64, ev Eve
 	def, err := s.Defs.Load(ctx, cur.TaskType, cur.TypeVersion)
 	if err != nil {
 		return nil, nil, err
+	}
+	if s.Guard != nil {
+		if err := s.Guard(ctx, session, &cur, ev); err != nil {
+			return nil, nil, err
+		}
 	}
 	res, err := Apply(def, &cur, ev)
 	if err != nil {
