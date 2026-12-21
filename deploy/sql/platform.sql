@@ -63,7 +63,7 @@ CREATE TABLE `task` (
 CREATE TABLE `task_event` (
   `id`          bigint unsigned NOT NULL AUTO_INCREMENT,
   `task_id`     bigint unsigned NOT NULL,
-  `kind`        varchar(32)  NOT NULL COMMENT 'created / started / close / no_response / snooze / escalate / woke / gone / reassigned / priority',
+  `kind`        varchar(32)  NOT NULL COMMENT 'created / started / close / no_response / snooze / escalate / return / woke / gone / reassigned / priority',
   `actor`       varchar(64)  NOT NULL DEFAULT '' COMMENT '操作人；系统为 system',
   `node_id`     varchar(64)  NOT NULL DEFAULT '',
   `from_status` smallint     NOT NULL,

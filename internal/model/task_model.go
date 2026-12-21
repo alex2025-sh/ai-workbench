@@ -19,6 +19,8 @@ type (
 		WithSession(session sqlx.Session) TaskModel
 		// FindOneForUpdate 在事务内锁住任务行。
 		FindOneForUpdate(ctx context.Context, id uint64) (*Task, error)
+		// OpenVersions 返回还有未完结任务的任务类型版本。
+		OpenVersions(ctx context.Context) ([]TypeVersion, error)
 		// ListTracked 返回某个任务类型全部跟踪中的任务（数据源对比用）。
 		ListTracked(ctx context.Context, taskType string) ([]*Task, error)
 		// UpdateFields 刷新业务字段与来源时间，不改变状态。
@@ -81,6 +83,18 @@ func (m *customTaskModel) FindOneForUpdate(ctx context.Context, id uint64) (*Tas
 		return nil, ErrNotFound
 	}
 	return &out, err
+}
+
+// TypeVersion 是一个任务类型版本。
+type TypeVersion struct {
+	TaskType    string `db:"task_type"`
+	TypeVersion int64  `db:"type_version"`
+}
+
+func (m *customTaskModel) OpenVersions(ctx context.Context) ([]TypeVersion, error) {
+	var out []TypeVersion
+	q := fmt.Sprintf("select distinct `task_type`, `type_version` from %s where `status` < 3 order by `task_type`, `type_version`", m.table)
+	return out, m.conn.QueryRowsCtx(ctx, &out, q)
 }
 
 func (m *customTaskModel) ListTracked(ctx context.Context, taskType string) ([]*Task, error) {

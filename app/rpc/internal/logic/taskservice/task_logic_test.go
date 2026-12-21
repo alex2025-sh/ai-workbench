@@ -197,3 +197,58 @@ func TestListPaging(t *testing.T) {
 		t.Fatalf("paged %d tasks, want 2", len(seen))
 	}
 }
+
+// 退回：组长退回 RM 节点时，交给 RM 节点上次的处理人（这里是被转交过去的 bob），而不是按客户关系重新分配的 alice。
+func TestReturnToLastHandler(t *testing.T) {
+	env := rpctest.New(t)
+	const bob = "rm.bob@example.com"
+	a2 := byTitle(list(t, env, alice, "").Items, "VIP 工单已等待 48 小时：A1002")
+	if _, err := NewTransferTaskLogic(rpctest.As(alice), env.Svc).TransferTask(&pb.TransferTaskReq{Id: a2.Id, AssigneeId: bob, Reason: "客户由 bob 跟进", ExpectNode: "rm"}); err != nil {
+		t.Fatal(err)
+	}
+	up, err := NewActTaskLogic(rpctest.As(bob), env.Svc).ActTask(&pb.ActTaskReq{Id: a2.Id, Action: "escalate", ExpectNode: "rm"})
+	if err != nil || up.NodeId != "lead" {
+		t.Fatalf("escalate = %+v %v", up, err)
+	}
+	leader := up.AssigneeId
+	var ret *pb.ActionOption
+	for _, a := range up.Actions {
+		if a.Key == "return" {
+			ret = a
+		}
+	}
+	if ret != nil {
+		t.Fatal("bob must not see the leader's actions")
+	}
+	d, err := NewGetTaskLogic(rpctest.As(leader), env.Svc).GetTask(&pb.TaskIdReq{Id: a2.Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range d.Task.Actions {
+		if a.Key == "return" {
+			ret = a
+		}
+	}
+	if ret == nil || ret.Label != "退回" || ret.PrevNodeName != "RM 跟进" {
+		t.Fatalf("return option = %+v", ret)
+	}
+	if _, err := NewActTaskLogic(rpctest.As(leader), env.Svc).ActTask(&pb.ActTaskReq{Id: a2.Id, Action: "return", ExpectNode: "lead", Note: " "}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("return without a reason: %v", err)
+	}
+	back, err := NewActTaskLogic(rpctest.As(leader), env.Svc).ActTask(&pb.ActTaskReq{Id: a2.Id, Action: "return", ExpectNode: "lead", Note: "缺少客户回访记录"})
+	if err != nil || back.NodeId != "rm" || back.AssigneeId != bob || back.Status != pb.TaskStatus_TASK_STATUS_PENDING {
+		t.Fatalf("return = %+v %v", back, err)
+	}
+	d, err = NewGetTaskLogic(rpctest.As(bob), env.Svc).GetTask(&pb.TaskIdReq{Id: a2.Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := d.History[len(d.History)-1]
+	if h.Kind != "return" || h.Actor != leader {
+		t.Fatalf("history = %+v", h)
+	}
+	// 退回后 bob 再升级、组长还能继续处理；组长不能在 RM 节点退回
+	if _, err := NewActTaskLogic(rpctest.As(bob), env.Svc).ActTask(&pb.ActTaskReq{Id: a2.Id, Action: "return", ExpectNode: "rm", Note: "x"}); err == nil {
+		t.Fatal("returned from the first node")
+	}
+}

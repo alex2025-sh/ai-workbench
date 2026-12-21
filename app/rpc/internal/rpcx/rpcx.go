@@ -105,6 +105,7 @@ var ActionLabels = map[string]string{
 	tasktype.ActionNoResponse: "无需处理",
 	tasktype.ActionSnooze:     "推迟",
 	tasktype.ActionEscalate:   "升级",
+	tasktype.ActionReturn:     "退回",
 }
 
 // Perms 是调用人对任务的操作权限。
@@ -191,6 +192,10 @@ func summary(s *svc.ServiceContext, def *tasktype.TaskType, t *task.Task, p Perm
 		case tasktype.ActionEscalate:
 			if next, ok := def.Next(node.ID); ok {
 				o.NextNodeName = next.Name
+			}
+		case tasktype.ActionReturn:
+			if prev, ok := def.Prev(node.ID); ok {
+				o.PrevNodeName = prev.Name
 			}
 		}
 		out.Actions = append(out.Actions, o)

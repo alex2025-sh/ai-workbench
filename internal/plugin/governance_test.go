@@ -165,7 +165,11 @@ func TestAgentBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	node := tasktype.Node{ID: "rm", Plugins: []tasktype.NodePlugin{{Plugin: "gift", Actions: []string{"gift.submit", "gift.review", "gift.options"}}}}
+	node := tasktype.Node{ID: "rm", Plugins: []tasktype.NodePlugin{{Plugin: "gift", Actions: []string{"gift.submit", "gift.review", "gift.options"},
+		Bind: map[string]tasktype.Binding{"user_ids": {From: tasktype.BindField, Value: "uid"}}}}} // 配置完整，否则整个插件停用
+	if broken := (tasktype.Node{ID: "x", Plugins: []tasktype.NodePlugin{{Plugin: "gift", Actions: []string{"gift.options"}, Bind: map[string]tasktype.Binding{"nope": {From: "const", Value: "1"}}}}}); len(s.AgentActions(broken)) != 0 {
+		t.Fatal("a misconfigured plugin must not be offered to AI")
+	}
 	agent := s.AgentActions(node)
 	if len(agent) != 1 || agent[0].Action != "gift.options" {
 		t.Fatalf("agent actions %+v", agent)

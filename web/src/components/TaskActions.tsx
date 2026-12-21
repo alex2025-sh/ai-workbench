@@ -45,6 +45,7 @@ export function TaskActions(props: {
   const { openAction } = useHost();
   const [busy, setBusy] = useState<string>();
   const [escalate, setEscalate] = useState<ActionOption>();
+  const [back, setBack] = useState<ActionOption>();
   const [note, setNote] = useState('');
   const [transfer, setTransfer] = useState<{ open: boolean; release: boolean; to: string; reason: string }>({ open: false, release: false, to: '', reason: '' });
 
@@ -108,6 +109,9 @@ export function TaskActions(props: {
         break;
       case 'escalate':
         ops.push({ key: o.key, label: o.label, tooltip: `升级到「${o.next_node_name}」`, run: () => setEscalate(o) });
+        break;
+      case 'return':
+        ops.push({ key: o.key, label: o.label, danger: true, tooltip: `退回「${o.prev_node_name}」`, run: () => setBack(o) });
         break;
       case 'link':
         ops.push({ key: o.key, label: o.label, icon: <ExportOutlined />, run: () => window.open(o.url, '_blank', 'noopener') });
@@ -200,6 +204,25 @@ export function TaskActions(props: {
       >
         <p>任务将交给下一个节点处理，你仍然可以查看，但不能再处理。</p>
         <Input.TextArea rows={3} placeholder="备注（选填），如已尝试的处理" value={note} onChange={(e) => setNote(e.target.value)} />
+      </Modal>
+      <Modal
+        title={back ? `退回「${back.prev_node_name}」` : ''}
+        open={!!back}
+        okText="退回"
+        okButtonProps={{ danger: true, disabled: !note.trim() }}
+        cancelText="取消"
+        confirmLoading={busy === 'return'}
+        onCancel={() => setBack(undefined)}
+        onOk={async () => {
+          if (back && (await act(back, { note: note.trim() }))) {
+            setBack(undefined);
+            setNote('');
+          }
+        }}
+        destroyOnClose
+      >
+        <p>任务回到上一个节点，交给那里上次处理的人，并私聊通知他。你仍然可以查看，但不能再处理。</p>
+        <Input.TextArea aria-label="退回原因" rows={3} placeholder="退回原因（必填），如缺少哪些资料" value={note} onChange={(e) => setNote(e.target.value)} />
       </Modal>
       <Modal
         title="转交"

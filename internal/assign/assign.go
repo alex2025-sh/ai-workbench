@@ -150,6 +150,9 @@ func (ClaimResolver) Resolve(context.Context, tasktype.Assignee, tasktype.Values
 	return Target{By: tasktype.AssigneeClaim}, nil
 }
 
+// ByLastHandler 表示退回时交给了该节点上次的处理人（不经过分配器）。
+const ByLastHandler = "last_handler"
+
 // FieldResolver：处理人就写在业务字段里（如申请单的申请人），为空时交给兜底人。
 type FieldResolver struct{}
 

@@ -41,7 +41,7 @@ func main() {
 	if err != nil {
 		logx.Must(err)
 	}
-	logx.Must(svc.CheckPlugins(context.Background()))
+	svc.LogPluginIssues(context.Background()) // 只告警，不阻止启动
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 

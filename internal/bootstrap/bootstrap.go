@@ -5,6 +5,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/zeromicro/go-zero/core/logx"
+	"slices"
 	"strings"
 	"time"
 
@@ -142,31 +144,63 @@ func (r refs) RelationExists(name string) bool {
 	return false
 }
 
-// CheckPlugins 用当前登记的插件清单检查全部已发布的任务类型。插件随平台升级后，
-// 已发布的任务类型不会重新走发布校验；引用了被删掉的动作、参数或结果时在启动时报错，不等到有人点按钮。
-func (s *Services) CheckPlugins(ctx context.Context) error {
+// CheckPlugins 用当前登记的插件清单检查已发布的任务类型：每个任务类型的最新版本，以及还有进行中任务的旧版本。
+// 插件随平台升级后，已发布的任务类型不会重新走发布校验，这里尽早把对不上的地方列出来。
+//
+// 发现问题不阻止启动：运行时每次用到插件都会按任务所在的版本再检查（plugin.Service.enabled），
+// 对不上的插件在那个节点上停用（按钮不显示、调用被拒绝），任务本身和其他插件照常工作。
+// 返回的 error 只表示检查本身失败（如读库失败）。
+func (s *Services) CheckPlugins(ctx context.Context) ([]tasktype.Issue, error) {
 	list, err := s.Registry.List(ctx, "", "")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var types []*tasktype.TaskType
+	want := map[string][]int{}
 	for _, it := range list {
-		if it.LatestVersion == 0 {
-			continue
+		if it.LatestVersion > 0 {
+			want[it.Key] = append(want[it.Key], it.LatestVersion)
 		}
-		t, err := s.Registry.Load(ctx, it.Key, it.LatestVersion)
-		if err != nil {
-			return err
+	}
+	open, err := s.Tasks.OpenVersions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range open {
+		if !slices.Contains(want[v.TaskType], int(v.TypeVersion)) {
+			want[v.TaskType] = append(want[v.TaskType], int(v.TypeVersion))
 		}
-		types = append(types, t)
 	}
-	issues := s.Plugins.CheckPublished(types)
-	if len(issues) == 0 {
-		return nil
+	keys := make([]string, 0, len(want))
+	for k := range want {
+		keys = append(keys, k)
 	}
-	msgs := make([]string, 0, len(issues))
+	slices.Sort(keys)
+	var out []tasktype.Issue
+	for _, k := range keys {
+		versions := want[k]
+		slices.Sort(versions)
+		for _, v := range versions {
+			t, err := s.Registry.Load(ctx, k, v)
+			if err != nil {
+				return nil, err
+			}
+			for _, is := range s.Plugins.Issues(t) {
+				is.Path = fmt.Sprintf("%s v%d: %s", k, v, is.Path)
+				out = append(out, is)
+			}
+		}
+	}
+	return out, nil
+}
+
+// LogPluginIssues 执行 CheckPlugins 并把问题写成错误日志（rpc 与 worker 启动时调用）。
+func (s *Services) LogPluginIssues(ctx context.Context) {
+	issues, err := s.CheckPlugins(ctx)
+	if err != nil {
+		logx.Errorf("bootstrap: check plugins: %v", err)
+		return
+	}
 	for _, is := range issues {
-		msgs = append(msgs, is.Path+": "+is.Message)
+		logx.Errorf("plugin config disabled until republished: %s: %s", is.Path, is.Message)
 	}
-	return fmt.Errorf("bootstrap: published task types no longer match the plugin manifests:\n  %s", strings.Join(msgs, "\n  "))
 }

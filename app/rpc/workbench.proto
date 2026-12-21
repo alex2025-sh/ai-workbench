@@ -282,11 +282,12 @@ message Card {
 
 // 调用人在当前节点可以执行的动作
 message ActionOption {
-  string key = 1;                // close / no_response / snooze / escalate / link
+  string key = 1;                // close / no_response / snooze / escalate / return / link
   string label = 2;
   repeated int64 snooze_ms = 3;  // snooze：可选的推迟时长
   string url = 4;                // link：渲染后的链接
   string next_node_name = 5;     // escalate：下一个节点
+  string prev_node_name = 6;     // return：上一个节点，退回时必须填写原因
 }
 
 message TaskSummary {
@@ -358,7 +359,7 @@ message NodeView {
 }
 
 message HistoryItem {
-  string kind = 1;  // created / claimed / started / close / no_response / snooze / escalate / transferred / woke / reminded / gone / priority / plugin
+  string kind = 1;  // created / claimed / started / close / no_response / snooze / escalate / transferred / woke / reminded / return / gone / priority / plugin
   string actor = 2;
   string node_id = 3;
   string node_name = 4;

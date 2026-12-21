@@ -1,5 +1,5 @@
 // 节点链画布：start → 人工节点 → end，从左到右。连线不能手画，由节点启用的动作生成：
-// escalate 连到下一个节点，close / no_response 连到 end（下方汇成一条线）；插件动作按配置的走向连线，退回用虚线。
+// escalate 连到下一个节点，close / no_response 连到 end（下方汇成一条线）；插件动作按配置的走向连线，内置退回与插件退回都画成虚线。
 // 配置页用它选择节点、添加节点；任务详情用它显示当前节点与走过的节点。
 import { PlusOutlined } from '@ant-design/icons';
 import { Handle, MarkerType, Position, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react';
@@ -24,7 +24,7 @@ const H = 96;
 const GAP = 110;
 const TERMINAL = 64;
 
-const actionText: Record<string, string> = { close: '已处理', no_response: '无需处理', snooze: '推迟', link: '链接', escalate: '升级', transfer: '转交' };
+const actionText: Record<string, string> = { close: '已处理', no_response: '无需处理', snooze: '推迟', link: '链接', escalate: '升级', return: '退回', transfer: '转交' };
 
 interface Data extends Record<string, unknown> {
   node?: ChainNode;
@@ -155,8 +155,9 @@ export function ChainCanvas(props: {
         out.push({ id: `e-${n.id}-esc`, source: n.id, sourceHandle: 'next', target: next.id, targetHandle: 'in', label: forward.join(' / '),
           markerEnd: arrow('#fa8c16'), style: { stroke: '#fa8c16' }, labelStyle: { fill: '#d46b08', fontSize: 12 } });
       }
-      if (prev && by('back').length > 0) {
-        out.push({ id: `e-${n.id}-back`, source: n.id, sourceHandle: 'back', target: prev.id, targetHandle: 'backIn', type: 'smoothstep', label: by('back').join(' / '),
+      const backward = [...(n.actions.includes('return') ? ['退回'] : []), ...by('back')];
+      if (prev && backward.length > 0) {
+        out.push({ id: `e-${n.id}-back`, source: n.id, sourceHandle: 'back', target: prev.id, targetHandle: 'backIn', type: 'smoothstep', label: backward.join(' / '),
           markerEnd: arrow('#cf1322'), style: { stroke: '#cf1322', strokeDasharray: '4 4' }, labelStyle: { fill: '#cf1322', fontSize: 12 } });
       }
       const ends = [...n.actions.filter((a) => a === 'close' || a === 'no_response').map((a) => actionText[a]), ...by('close')];

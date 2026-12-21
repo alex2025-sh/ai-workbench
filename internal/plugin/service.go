@@ -28,6 +28,8 @@ var (
 	ErrNotFound = errors.New("plugin: not found")
 	ErrBadInput = errors.New("plugin: bad request")
 	ErrUpstream = errors.New("业务系统暂时不可用，请稍后再试")
+	// ErrMisconfigured 表示节点上的插件配置与当前清单对不上（插件升级删了动作、参数或结果）。
+	ErrMisconfigured = errors.New("插件已升级，这个节点的插件配置需要 Admin 重新发布")
 )
 
 // Types 提供已发布的任务类型。
@@ -162,7 +164,7 @@ func (s *Service) TaskActions(n tasktype.Node) []TaskAction {
 	var out []TaskAction
 	for _, np := range n.Plugins {
 		m := s.Manifest(np.Plugin)
-		if m == nil {
+		if m == nil || !s.usable(np) {
 			continue
 		}
 		for _, a := range m.Actions {
@@ -180,7 +182,7 @@ func (s *Service) AgentActions(n tasktype.Node) []TaskAction {
 	var out []TaskAction
 	for _, np := range n.Plugins {
 		m := s.Manifest(np.Plugin)
-		if m == nil {
+		if m == nil || !s.usable(np) {
 			continue
 		}
 		for _, a := range m.Actions {
@@ -192,6 +194,16 @@ func (s *Service) AgentActions(n tasktype.Node) []TaskAction {
 	return out
 }
 
+// usesUsable 报告节点上是否有这个插件、且配置完整。
+func (s *Service) usesUsable(n tasktype.Node, key string) bool {
+	for _, np := range n.Plugins {
+		if np.Plugin == key && s.usable(np) {
+			return true
+		}
+	}
+	return false
+}
+
 // Move 是插件动作让任务离开当前节点的一条走向。
 type Move struct{ Label, Move string }
 
@@ -200,6 +212,9 @@ func (s *Service) Labels(n tasktype.Node) ([]string, []Move) {
 	var labels []string
 	var moves []Move
 	for _, np := range n.Plugins {
+		if !s.usable(np) {
+			continue
+		}
 		for _, key := range np.Actions {
 			_, a, err := s.action(key)
 			if err != nil {
@@ -267,9 +282,9 @@ func (s *Service) Open(ctx context.Context, c Caller, o Origin, action string) (
 	if err != nil {
 		return nil, err
 	}
-	np, ok := src.node.PluginAction(a.Key)
-	if !ok {
-		return nil, fmt.Errorf("%w: %s is not enabled on this node", task.ErrState, a.Key)
+	np, err := s.enabled(src.node, a.Key)
+	if err != nil {
+		return nil, err
 	}
 	if err := src.handling(c); err != nil {
 		return nil, err
@@ -386,10 +401,10 @@ func (s *Service) read(ctx context.Context, c Caller, e *entry, a Action, in Inv
 		if err := src.handling(c); err != nil {
 			return nil, err
 		}
-		np, ok := src.node.PluginAction(a.Key)
-		// 组件内部用的查询（只在扩展区出现，如下拉选项）不需要 Admin 单独启用，节点用到该插件即可。
-		if !ok && (slices.Contains(a.Expose, ExposeTask) || !src.node.UsesPlugin(e.m.Key)) {
-			return nil, fmt.Errorf("%w: %s is not enabled on this node", task.ErrState, a.Key)
+		np, err := s.enabled(src.node, a.Key)
+		// 组件内部用的查询（只在扩展区出现，如下拉选项）不需要 Admin 单独启用，节点用到该插件、且配置完整即可。
+		if errors.Is(err, ErrMisconfigured) || (err != nil && (slices.Contains(a.Expose, ExposeTask) || !s.usesUsable(src.node, e.m.Key))) {
+			return nil, err
 		}
 		bound = bind(a, np, src.task, c.User)
 	case in.Object.ID != "" && !slices.Contains(a.Expose, ExposeTask):

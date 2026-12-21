@@ -39,11 +39,12 @@ export interface Card {
 }
 
 export interface ActionOption {
-  key: 'close' | 'no_response' | 'snooze' | 'escalate' | 'link';
+  key: 'close' | 'no_response' | 'snooze' | 'escalate' | 'return' | 'link';
   label: string;
   snooze_ms: Int64[];
   url: string;
   next_node_name: string;
+  prev_node_name: string; // return：上一个节点
 }
 
 export interface TaskSummary {
@@ -175,7 +176,7 @@ export interface TrialSqlResp {
 
 export type SourceKind = 'sql' | 'api' | 'kafka';
 export type FieldType = 'text' | 'number' | 'money' | 'datetime' | 'enum';
-export type ActionKey = 'close' | 'no_response' | 'snooze' | 'link' | 'escalate' | 'transfer';
+export type ActionKey = 'close' | 'no_response' | 'snooze' | 'link' | 'escalate' | 'return' | 'transfer';
 
 export interface TTField {
   name: string;

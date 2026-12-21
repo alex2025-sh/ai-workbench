@@ -63,8 +63,8 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
   const move = (d: number) => {
     const ns = [...nodes];
     [ns[idx], ns[idx + d]] = [ns[idx + d], ns[idx]];
-    // 移到最后的节点不能再升级
-    setNodes(ns.map((n, i) => (i === ns.length - 1 ? { ...n, actions: n.actions.filter((a) => a !== 'escalate') } : n)));
+    // 移到最后的节点不能再升级，移到第一个的节点不能退回
+    setNodes(ns.map((n, i) => ({ ...n, actions: n.actions.filter((a) => !(a === 'escalate' && i === ns.length - 1) && !(a === 'return' && i === 0)) })));
   };
   const toggleAction = (a: ActionKey, on: boolean) => {
     const actions = on ? allActions.filter((x) => x === a || node!.actions.includes(x)) : node!.actions.filter((x) => x !== a);
@@ -144,7 +144,7 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
     <Card size="small" title={`节点（${nodes.length}）`}>
       <IssueList issues={issuesAt(props.issues, 'nodes').filter((i) => !/^nodes\.\d/.test(i.path))} />
       <Typography.Paragraph type="secondary">
-        任务创建时进入第一个节点；「升级」交给下一个节点，「已处理 / 无需处理」结束任务。点击节点在下方编辑，右上角添加节点。
+        任务创建时进入第一个节点；「升级」交给下一个节点，「退回」回到上一个节点，「已处理 / 无需处理」结束任务。点击节点在下方编辑，右上角添加节点。
       </Typography.Paragraph>
       {canvas}
       {!node ? (
@@ -234,12 +234,12 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
               <Form.Item label="处理人可以" style={{ marginBottom: 12 }}>
                 <Space direction="vertical" size={4}>
                   {allActions.map((key) => {
-                    const disabled = key === 'escalate' && idx === nodes.length - 1;
+                    const disabled = (key === 'escalate' && idx === nodes.length - 1) || (key === 'return' && idx === 0);
                     return (
                       <Checkbox key={key} checked={node.actions.includes(key)} disabled={disabled} onChange={(e) => toggleAction(key, e.target.checked)}>
                         {actionLabel[key]}
                         <Typography.Text type="secondary" style={{ marginInlineStart: 8, fontSize: 12 }}>
-                          {disabled ? '最后一个节点不能升级' : key === 'escalate' ? `交给「${nodes[idx + 1]?.name}」` : actionHelp[key]}
+                          {disabled ? (key === 'return' ? '第一个节点不能退回' : '最后一个节点不能升级') : key === 'escalate' ? `交给「${nodes[idx + 1]?.name}」` : key === 'return' ? `退回「${nodes[idx - 1]?.name}」，必须写原因，交给上次的处理人` : actionHelp[key]}
                         </Typography.Text>
                       </Checkbox>
                     );

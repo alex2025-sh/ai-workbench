@@ -216,7 +216,9 @@ func TestApplyPlugin(t *testing.T) {
 	if r, err := Apply(def, at("coe", "c"), ev(tasktype.MoveBack, "c")); err != nil || r.Task.NodeID != "rm" || r.Task.AssigneeID != "rm1" || len(r.Notify) != 1 {
 		t.Fatalf("back: %+v %v", r, err)
 	}
-	if r, err := Apply(def, at("rm", "rm1"), ev(tasktype.MoveNext, "rm1")); err != nil || r.Task.NodeID != "coe" || r.Task.Status != TaskStatusUnassigned {
+	next := ev(tasktype.MoveNext, "rm1")
+	next.Target = assign.Target{By: tasktype.AssigneeClaim} // 进入认领节点时分配器不给人
+	if r, err := Apply(def, at("rm", "rm1"), next); err != nil || r.Task.NodeID != "coe" || r.Task.Status != TaskStatusUnassigned {
 		t.Fatalf("next: %+v %v", r, err)
 	}
 	if r, err := Apply(def, at("coe", "c"), ev(tasktype.MoveClose, "c")); err != nil || r.Task.Resolution != ResolutionHandled {
@@ -235,5 +237,38 @@ func TestApplyPlugin(t *testing.T) {
 	sys.System = true
 	if r, err := Apply(def, at("coe", "c"), sys); err != nil || r.Task.Resolution != ResolutionAutoClosed {
 		t.Fatalf("withdraw: %+v %v", r, err)
+	}
+}
+
+// 内置退回：回到上一个节点，原因必填；交给调用方求好的上次处理人，认领节点也直接交给他并私聊通知。
+func TestApplyReturn(t *testing.T) {
+	def := &tasktype.TaskType{Key: "t", Nodes: []tasktype.Node{
+		{ID: "desk", Assignee: tasktype.Assignee{Kind: tasktype.AssigneeClaim, Chat: "oc_desk"}, Actions: []string{tasktype.ActionEscalate}},
+		{ID: "lead", Assignee: tasktype.Assignee{Kind: tasktype.AssigneePool, Users: []string{"l"}}, Actions: []string{tasktype.ActionReturn, tasktype.ActionClose}},
+	}}
+	now := time.Now()
+	ret := func(note string, to assign.Target) Event {
+		return Event{Kind: EvAct, Action: tasktype.ActionReturn, Actor: "l", Note: note, Now: now, Target: to}
+	}
+	at := func() *Task { return &Task{NodeID: "lead", AssigneeID: "l", Status: TaskStatusProcessing} }
+	last := assign.Target{Assignee: "bob", By: assign.ByLastHandler}
+	r, err := Apply(def, at(), ret("资料不全", last))
+	if err != nil || r.Task.NodeID != "desk" || r.Task.AssigneeID != "bob" || r.Task.Status != TaskStatusPending ||
+		len(r.Notify) != 1 || r.Notify[0].User != "bob" || r.Detail["to_node"] != "desk" || r.Detail["note"] != "资料不全" {
+		t.Fatalf("return to the last handler: %+v %v", r, err)
+	}
+	// 没有上次处理人（任务从没经过 desk）：认领节点回到待认领
+	if r, err := Apply(def, at(), ret("资料不全", assign.Target{By: tasktype.AssigneeClaim})); err != nil || r.Task.Status != TaskStatusUnassigned || r.Notify[0].Chat != "oc_desk" {
+		t.Fatalf("return to a claim node: %+v %v", r, err)
+	}
+	if _, err := Apply(def, at(), ret("  ", last)); err == nil {
+		t.Fatal("returned without a reason")
+	}
+	first := &Task{NodeID: "desk", AssigneeID: "bob", Status: TaskStatusPending}
+	if _, err := Apply(def, first, Event{Kind: EvAct, Action: tasktype.ActionReturn, Actor: "bob", Note: "x", Now: now, Target: last}); err == nil {
+		t.Fatal("returned from a node without return enabled")
+	}
+	if _, err := Apply(def, at(), Event{Kind: EvAct, Action: tasktype.ActionReturn, Actor: "x", Note: "x", Now: now, Target: last}); err != ErrForbidden {
+		t.Fatalf("someone else returned: %v", err)
 	}
 }

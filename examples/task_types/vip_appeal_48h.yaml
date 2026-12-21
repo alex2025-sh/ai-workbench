@@ -40,5 +40,5 @@ nodes:
   - id: lead
     name: VIP 客服组长
     assignee: { kind: pool, users: [lead@example.com, lead.carol@example.com], strategy: random }   # 两位组长中随机一位
-    actions: [close, no_response, snooze, transfer]
+    actions: [close, no_response, snooze, return, transfer]   # 组长可以退回 RM，回到上次处理的人
     lark: true

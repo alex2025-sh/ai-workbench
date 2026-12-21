@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/alex2025-sh/ai-workbench/internal/assign"
@@ -131,6 +132,19 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 			until := ev.Now.Add(ev.Snooze)
 			cur.Status, cur.SnoozeUntil = TaskStatusSnoozed, &until
 			res.Detail["snooze_until"] = until.UnixMilli()
+		case tasktype.ActionReturn:
+			prev, ok := def.Prev(node.ID)
+			if !ok {
+				return Result{}, fmt.Errorf("%w: node %s is the first node", ErrState, node.ID)
+			}
+			if strings.TrimSpace(ev.Note) == "" {
+				return Result{}, fmt.Errorf("%w: a reason is required to return a task", ErrState)
+			}
+			if ev.Target.Assignee == "" && !prev.Claim() {
+				return Result{}, fmt.Errorf("%w: nobody to return to", ErrState)
+			}
+			res.Notify = enter(&cur, prev, ev.Target, ev.Now, res.Detail)
+			res.Detail["to_node"] = prev.ID
 		case tasktype.ActionEscalate:
 			next, ok := def.Next(node.ID)
 			if !ok {
@@ -286,7 +300,8 @@ func create(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 // enter 让任务进入节点：认领节点进入待认领并通知群；其他节点分配给求好的处理人，节点要求时私聊通知。
 func enter(t *Task, n tasktype.Node, to assign.Target, now time.Time, detail map[string]any) []Notify {
 	t.NodeID, t.SnoozeUntil, t.RemindAt = n.ID, nil, nil
-	if n.Claim() {
+	// 认领节点进入时放回待认领；退回时已经知道上次认领的人，直接交给他
+	if n.Claim() && to.Assignee == "" {
 		t.Status, t.AssigneeID = TaskStatusUnassigned, ""
 		if d, err := tasktype.ParseDuration(n.Assignee.RemindAfter); n.Assignee.RemindAfter != "" && err == nil {
 			at := now.Add(d)
@@ -297,7 +312,7 @@ func enter(t *Task, n tasktype.Node, to assign.Target, now time.Time, detail map
 	}
 	t.Status, t.AssigneeID = TaskStatusPending, to.Assignee
 	detail["assignee"], detail["assigned_by"] = to.Assignee, to.By
-	if n.Lark {
+	if n.Lark || to.By == assign.ByLastHandler { // 被退回的人总要知道
 		return []Notify{{User: to.Assignee}}
 	}
 	return nil

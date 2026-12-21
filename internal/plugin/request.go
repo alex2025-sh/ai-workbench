@@ -60,10 +60,8 @@ func (s *Service) allowed(r rule, a Action, o *model.PluginObject, flow *source,
 	if err := flow.handling(c); err != nil {
 		return err
 	}
-	if _, ok := flow.node.PluginAction(a.Key); !ok {
-		return fmt.Errorf("%w: %s is not enabled on this node", task.ErrState, a.Key)
-	}
-	return nil
+	_, err := s.enabled(flow.node, a.Key)
+	return err
 }
 
 // submit 新建申请：校验 → 一个事务里写来源任务历史、单据、表单版本、审批任务与调用记录。
@@ -72,9 +70,9 @@ func (s *Service) submit(ctx context.Context, c Caller, e *entry, a Action, in I
 	if err != nil {
 		return 0, err
 	}
-	np, ok := src.node.PluginAction(a.Key)
-	if !ok {
-		return 0, fmt.Errorf("%w: %s is not enabled on this node", task.ErrState, a.Key)
+	np, err := s.enabled(src.node, a.Key)
+	if err != nil {
+		return 0, err
 	}
 	if err := src.handling(c); err != nil {
 		return 0, err
@@ -280,12 +278,17 @@ func (s *Service) move(ctx context.Context, src *source, np tasktype.NodePlugin,
 	if ev.Move == tasktype.MoveBack {
 		to, ok = src.def.Prev(src.node.ID)
 	}
-	if ok && (ev.Move == tasktype.MoveNext || ev.Move == tasktype.MoveBack) {
-		var err error
-		ev.Target, err = s.Assign.Resolve(ctx, to, assign.WithKey(tasktype.DecodeValues(src.task.Fields), src.task.BizKey))
-		return ev, err
+	resolve := func() (assign.Target, error) {
+		return s.Assign.Resolve(ctx, to, assign.WithKey(tasktype.DecodeValues(src.task.Fields), src.task.BizKey))
 	}
-	return ev, nil
+	var err error
+	switch {
+	case ok && ev.Move == tasktype.MoveNext:
+		ev.Target, err = resolve()
+	case ok && ev.Move == tasktype.MoveBack: // 与内置「退回」相同：回到该节点上次的处理人
+		ev.Target, err = s.Tasks.BackTarget(ctx, src.task, to, resolve)
+	}
+	return ev, err
 }
 
 // tx 执行一个短事务，提交后投递通知。

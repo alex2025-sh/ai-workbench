@@ -53,6 +53,7 @@ export const historyLabel: Record<string, string> = {
   no_response: '无需处理',
   snooze: '推迟',
   escalate: '升级',
+  return: '退回',
   woke: '推迟到期',
   reminded: '无人认领，再次提醒群',
   gone: '数据源中消失，自动关闭',

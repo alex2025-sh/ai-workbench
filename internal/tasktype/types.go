@@ -87,11 +87,12 @@ const (
 	ActionSnooze     = "snooze"      // 推迟，到期回到待处理并重新通知
 	ActionLink       = "link"        // 打开业务系统链接，不改变状态
 	ActionEscalate   = "escalate"    // 移到下一个节点
+	ActionReturn     = "return"      // 退回上一个节点，原因必填，交给该节点上次的处理人
 	ActionTransfer   = "transfer"    // 转交：同一节点内换处理人（认领节点还可以放回待认领）
 )
 
 // Actions 是全部动作，按显示顺序排列。
-var Actions = []string{ActionClose, ActionNoResponse, ActionSnooze, ActionLink, ActionEscalate, ActionTransfer}
+var Actions = []string{ActionClose, ActionNoResponse, ActionSnooze, ActionLink, ActionEscalate, ActionReturn, ActionTransfer}
 
 // Node 是一个人工节点。节点按数组顺序组成升级链，escalate 移到下一个。
 type Node struct {

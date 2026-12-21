@@ -75,44 +75,67 @@ func (s *Service) Issues(t *tasktype.TaskType) []tasktype.Issue {
 	var out []tasktype.Issue
 	for i, n := range t.Nodes {
 		for j, np := range n.Plugins {
-			p := fmt.Sprintf("nodes.%d.plugins.%d", i, j)
-			add := func(path, format string, args ...any) {
-				out = append(out, tasktype.Issue{Path: p + path, Message: fmt.Sprintf(format, args...)})
-			}
-			m := s.Manifest(np.Plugin)
-			if m == nil {
-				add(".plugin", "插件 %s 不存在", np.Plugin)
-				continue
-			}
-			params, outcomes := map[string]bool{}, map[string]bool{}
-			for k, key := range np.Actions {
-				a, ok := m.Action(key)
-				if !ok {
-					add(fmt.Sprintf(".actions.%d", k), "插件「%s」没有动作 %s", m.Name, key)
-					continue
-				}
-				if a.Outcome != "" {
-					outcomes[a.Outcome] = true
-				}
-				for _, pr := range a.Params {
-					params[pr.Name] = true
-					if _, bound := np.Bind[pr.Name]; pr.Required && !bound {
-						add(".bind."+pr.Name, "「%s」需要绑定参数「%s」", a.Label, pr.Label)
-					}
-				}
-			}
-			for name := range np.Bind {
-				if !params[name] {
-					add(".bind."+name, "启用的动作没有参数 %s", name)
-				}
-			}
-			for o := range np.On {
-				if !outcomes[o] {
-					add(".on."+o, "启用的动作不会产生结果 %s", o)
-				}
-			}
+			out = append(out, s.pluginIssues(np, fmt.Sprintf("nodes.%d.plugins.%d", i, j))...)
 		}
 	}
 	slices.SortStableFunc(out, func(a, b tasktype.Issue) int { return strings.Compare(a.Path, b.Path) })
 	return out
+}
+
+// pluginIssues 用当前清单校验节点上的一个插件配置。只依赖清单，所以发布时和运行时都能用：
+// 插件升级后，已发布、甚至正在进行中的旧版本任务类型也会在用到时被检查出来。
+func (s *Service) pluginIssues(np tasktype.NodePlugin, p string) []tasktype.Issue {
+	var out []tasktype.Issue
+	add := func(path, format string, args ...any) {
+		out = append(out, tasktype.Issue{Path: p + path, Message: fmt.Sprintf(format, args...)})
+	}
+	m := s.Manifest(np.Plugin)
+	if m == nil {
+		add(".plugin", "插件 %s 不存在", np.Plugin)
+		return out
+	}
+	params, outcomes := map[string]bool{}, map[string]bool{}
+	for k, key := range np.Actions {
+		a, ok := m.Action(key)
+		if !ok {
+			add(fmt.Sprintf(".actions.%d", k), "插件「%s」没有动作 %s", m.Name, key)
+			continue
+		}
+		if a.Outcome != "" {
+			outcomes[a.Outcome] = true
+		}
+		for _, pr := range a.Params {
+			params[pr.Name] = true
+			if _, bound := np.Bind[pr.Name]; pr.Required && !bound {
+				add(".bind."+pr.Name, "「%s」需要绑定参数「%s」", a.Label, pr.Label)
+			}
+		}
+	}
+	for name := range np.Bind {
+		if !params[name] {
+			add(".bind."+name, "启用的动作没有参数 %s", name)
+		}
+	}
+	for o := range np.On {
+		if !outcomes[o] {
+			add(".on."+o, "启用的动作不会产生结果 %s", o)
+		}
+	}
+	return out
+}
+
+// usable 报告节点上的这个插件配置在当前清单下是否还完整。不完整的整个停用：按钮不显示、调用被拒绝，
+// 只影响这一个节点上的这一个插件，任务本身和其他插件照常工作。
+func (s *Service) usable(np tasktype.NodePlugin) bool { return len(s.pluginIssues(np, "")) == 0 }
+
+// enabled 返回节点上启用了某动作、且配置完整的插件配置。
+func (s *Service) enabled(n tasktype.Node, key string) (tasktype.NodePlugin, error) {
+	np, ok := n.PluginAction(key)
+	if !ok {
+		return np, fmt.Errorf("%w: %s is not enabled on this node", task.ErrState, key)
+	}
+	if !s.usable(np) {
+		return np, fmt.Errorf("%w: %w", task.ErrState, ErrMisconfigured)
+	}
+	return np, nil
 }

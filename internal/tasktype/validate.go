@@ -115,6 +115,9 @@ func Check(t *TaskType) []Issue {
 		}
 		ids[n.ID] = true
 		last := i == len(t.Nodes)-1
+		if n.Has(ActionReturn) && i == 0 {
+			add(p+".actions", "第一个节点没有上一个节点，不能启用 return")
+		}
 		if n.Has(ActionEscalate) && last {
 			add(p+".actions", "最后一个节点没有下一个节点，不能启用 escalate")
 		}

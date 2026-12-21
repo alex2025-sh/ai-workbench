@@ -59,7 +59,7 @@
       "type": "array",
       "minItems": 1,
       "maxItems": 10,
-      "description": "人工节点链：任务创建时进入第一个节点，escalate 进入下一个，close / no_response 结束。",
+      "description": "人工节点链：任务创建时进入第一个节点，escalate 进入下一个，return 退回上一个，close / no_response 结束。",
       "items": {
         "$ref": "#/$defs/node"
       }
@@ -261,6 +261,7 @@
               "snooze",
               "link",
               "escalate",
+              "return",
               "transfer"
             ]
           }

@@ -21,13 +21,14 @@ import { useHost } from '../plugin-host/PluginHost';
 const priorities: TaskPriority[] = ['TASK_PRIORITY_P0', 'TASK_PRIORITY_P1', 'TASK_PRIORITY_P2', 'TASK_PRIORITY_P3'];
 
 // 进入节点时处理人是怎么选出来的（assign.Target.By）
-const assignedBy: Record<string, string> = { relation: '（业务关系）', fallback: '（业务关系查不到，兜底人）', random: '（随机）', field: '（按字段指定）' };
+const assignedBy: Record<string, string> = { relation: '（业务关系）', fallback: '（业务关系查不到，兜底人）', random: '（随机）', field: '（按字段指定）', last_handler: '（上次处理人）' };
 
 function historyText(h: HistoryItem): string {
   const d = decodeJson<Record<string, unknown>>(h.detail_json) ?? {};
   const parts = [historyLabel[h.kind] ?? h.kind];
   if (h.kind === 'snooze' && d.snooze_until) parts.push(`至 ${fmtTime(String(d.snooze_until))}`);
   if (h.kind === 'escalate') parts.push(`离开「${h.node_name}」`);
+  if (h.kind === 'return') parts.push(`从「${h.node_name}」退回`);
   if (h.kind === 'transferred') parts.push(d.to ? `${d.from || '待认领'} → ${d.to}` : `${d.from}，放回待认领`);
   if (h.kind === 'priority') parts.push(`P${d.from} → P${d.to}`);
   if (h.kind === 'plugin') parts[0] = `${d.label ?? d.action}${d.object ? ` ${d.object}` : ''}`;
@@ -165,7 +166,7 @@ export default function TaskDetail() {
             <Card size="small" title="处理历史">
               <Timeline
                 items={d.history.map((h) => ({
-                  color: h.kind === 'gone' || h.kind === 'close' || h.kind === 'no_response' ? 'green' : h.kind === 'escalate' ? 'orange' : 'blue',
+                  color: h.kind === 'gone' || h.kind === 'close' || h.kind === 'no_response' ? 'green' : h.kind === 'escalate' ? 'orange' : h.kind === 'return' ? 'red' : 'blue',
                   children: (
                     <div>
                       <div>{historyText(h)}</div>

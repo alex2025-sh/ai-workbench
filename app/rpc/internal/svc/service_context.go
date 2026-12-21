@@ -17,8 +17,6 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	if err != nil {
 		panic(err)
 	}
-	if err := s.CheckPlugins(context.Background()); err != nil {
-		panic(err)
-	}
+	s.LogPluginIssues(context.Background()) // 只告警，不阻止启动
 	return &ServiceContext{Config: c, Services: s}
 }

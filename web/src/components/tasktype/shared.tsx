@@ -45,13 +45,14 @@ export function IssueList({ issues }: { issues: Issue[] }) {
 
 export const fieldTypeLabel: Record<FieldType, string> = { text: '文本', number: '数字', money: '金额', datetime: '日期时间', enum: '枚举' };
 export const piiLabel: Record<string, string> = { mask_middle: '中间打码', hash: '哈希', drop: '不显示' };
-export const actionLabel: Record<ActionKey, string> = { close: '已处理', no_response: '无需处理', snooze: '推迟', link: '业务链接', escalate: '升级', transfer: '转交' };
+export const actionLabel: Record<ActionKey, string> = { close: '已处理', no_response: '无需处理', snooze: '推迟', link: '业务链接', escalate: '升级', return: '退回', transfer: '转交' };
 export const actionHelp: Record<ActionKey, string> = {
   close: '任务完结，结果「已处理」',
   no_response: '任务完结，结果「无需处理」',
   snooze: '推迟，到期后回到待处理并重新通知',
   link: '打开业务系统链接，不改变任务状态',
   escalate: '交给下一个节点处理',
+  return: '退回上一个节点，必须写原因，交给那个节点上次的处理人',
   transfer: '留在当前节点，交给另一个人（认领节点还可以放回待认领）',
 };
 export const moveLabel: Record<Move, string> = { stay: '留在当前节点', next: '进入下一个节点', back: '退回上一个节点', close: '任务完结' };
@@ -71,7 +72,7 @@ export function pluginChain(n: TTNode, manifests: Manifest[]): { pluginActions: 
   }
   return { pluginActions, moves };
 }
-export const allActions: ActionKey[] = ['close', 'no_response', 'snooze', 'link', 'escalate', 'transfer'];
+export const allActions: ActionKey[] = ['close', 'no_response', 'snooze', 'link', 'escalate', 'return', 'transfer'];
 
 /** 一行样例数据：优先用试跑 SQL 的第一行，否则按字段类型生成。 */
 export function sampleValues(body: TaskTypeBody, row?: Record<string, unknown>): { key: string; values: Record<string, unknown> } {

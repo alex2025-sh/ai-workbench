@@ -155,6 +155,34 @@ func (s *Store) DoTx(ctx context.Context, session sqlx.Session, id int64, ev Eve
 	return &res.Task, kick, err
 }
 
+// OpenVersions 返回还有未完结任务的任务类型版本。
+func (s *Store) OpenVersions(ctx context.Context) ([]model.TypeVersion, error) {
+	return s.tasks.OpenVersions(ctx)
+}
+
+// BackTarget 求退回到 prev 节点时的处理人：优先交给该节点上次的处理人，
+// 任务从没经过这个节点（如审批流程直接从审批节点开始）时，按节点的分配规则重新分配。
+func (s *Store) BackTarget(ctx context.Context, t *Task, prev tasktype.Node, resolve func() (assign.Target, error)) (assign.Target, error) {
+	rows, err := s.events.ListByTask(ctx, uint64(t.ID))
+	if err != nil {
+		return assign.Target{}, err
+	}
+	// 离开节点的事件记在被离开的节点上，操作人就是当时的处理人
+	for i := len(rows) - 1; i >= 0; i-- {
+		e := rows[i]
+		if e.NodeId != prev.ID || e.Actor == "" || e.Actor == "system" || !e.Detail.Valid {
+			continue
+		}
+		var d struct {
+			ToNode string `json:"to_node"`
+		}
+		if json.Unmarshal([]byte(e.Detail.String), &d) == nil && d.ToNode != "" {
+			return assign.Target{Assignee: e.Actor, By: assign.ByLastHandler}, nil
+		}
+	}
+	return resolve()
+}
+
 // record 在事务内写历史、经手人与 outbox，返回需要立即投递的 outbox id。
 func (s *Store) record(ctx context.Context, session sqlx.Session, def *tasktype.TaskType, from *Task, to Task, kind EventKind, actor string, res Result) ([]uint64, error) {
 	fromStatus := to.Status
@@ -188,6 +216,12 @@ func (s *Store) record(ctx context.Context, session sqlx.Session, def *tasktype.
 		return nil, nil
 	}
 	card := def.RenderCard(to.NodeID, to.BizKey, tasktype.DecodeValues(to.Fields), s.TaskURL(to.ID))
+	if res.Detail["action"] == tasktype.ActionReturn || res.Detail["move"] == tasktype.MoveBack {
+		card.Title = "【被退回】" + card.Title
+		if note, _ := res.Detail["note"].(string); note != "" {
+			card.Fields = append([]tasktype.KV{{Label: "退回原因", Value: note}}, card.Fields...)
+		}
+	}
 	payload, _ := json.Marshal(card)
 	ob := s.outbox.WithSession(session)
 	var ids []uint64
