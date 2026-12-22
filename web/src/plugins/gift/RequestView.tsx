@@ -119,6 +119,17 @@ function Request({ obj, services, onAgain }: { obj: ObjectView<Data>; services: 
       {obj.status === 'dispatch_rejected' && <Alert type="error" showIcon message="VipOps 拒绝建单" description={`${obj.lastError}。COE 修改后可以用原单号重新提交。`} />}
       {obj.status !== 'dispatch_rejected' && obj.lastError && <Alert type="info" showIcon message={obj.lastError} />}
 
+      {obj.similar.length > 0 && (
+        <Alert type="warning" showIcon message="可能重复：12 个月内有相同客户、相同发放逻辑的申请"
+          description={
+            <ul style={{ margin: 0, paddingInlineStart: 18 }}>
+              {obj.similar.map((s) => (
+                <li key={s.id}>{s.matched.join('、')} — {s.id}（{s.statusLabel}，{s.ownerId}，{fmt(s.createdAt)}）</li>
+              ))}
+            </ul>
+          } />
+      )}
+
       {d.result && (
         <Table size="small" pagination={false} rowKey="uid" dataSource={d.result.users}
           columns={[

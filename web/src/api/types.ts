@@ -265,6 +265,7 @@ export interface ManifestAction {
   handler: string;
   view?: string;
   outcome?: string;
+  permission?: string;
   params?: { name: string; label: string; required?: boolean; description?: string }[];
 }
 
@@ -286,4 +287,5 @@ export interface PbObjectView {
   external_id: string;
   last_error: string;
   history: { action: string; label: string; actor: string; note: string; at: Int64 }[];
+  similar: { id: string; status_label: string; owner_id: string; matched: string[]; created_at: Int64 }[];
 }

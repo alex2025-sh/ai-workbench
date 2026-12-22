@@ -505,6 +505,15 @@ message ObjectView {
   string external_id = 15;
   string last_error = 16;               // 后台执行最近一次的错误，为空表示正常
   repeated ObjectEvent history = 17;    // 只在 GetObject 与 OpenAction 返回
+  repeated SimilarObject similar = 18;  // 可能重复的其他申请，只在还没建单时返回；只提示，不拦截
+}
+
+message SimilarObject {
+  string id = 1;
+  string status_label = 2;
+  string owner_id = 3;
+  repeated string matched = 4;  // 重复的内容，直接展示
+  int64 created_at = 5;
 }
 
 message ObjectEvent {

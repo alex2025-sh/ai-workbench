@@ -168,6 +168,19 @@ func (c *connector) TaskFields(r plugin.Request) map[string]any {
 		"site_id": f.SiteID, "gift_set_name": f.GiftSetName, "distribute_logic": logicLabel(f.DistributeLogic), "distribution_date": strconv.FormatInt(f.DistributionDate, 10), "remark": f.Remark}
 }
 
+// Repeats 实现 plugin.Repeater：同一 UID 在 12 个月内申请过同一种礼物（发放逻辑相同）算重复。
+func (c *connector) Repeats(form plugin.Form, now time.Time) ([]plugin.RepeatKey, time.Time) {
+	f, err := decode(form)
+	if err != nil {
+		return nil, now
+	}
+	keys := make([]plugin.RepeatKey, 0, len(f.UserIDs))
+	for _, u := range f.UserIDs {
+		keys = append(keys, plugin.RepeatKey{Key: f.DistributeLogic + ":" + u, Label: logicLabel(f.DistributeLogic) + " · UID " + u})
+	}
+	return keys, now.AddDate(-1, 0, 0)
+}
+
 // Dispatch 实现 plugin.Requester。申请单号就是 VipOps 的幂等键。
 func (c *connector) Dispatch(ctx context.Context, r plugin.Request) (string, error) {
 	f, err := decode(r.Form)

@@ -106,7 +106,10 @@ type Action struct {
 	Handler string   `json:"handler"`
 	View    string   `json:"view,omitempty"`    // 点击后打开的界面
 	Outcome string   `json:"outcome,omitempty"` // 完成后的结果，节点用 on 配置对应的任务走向
-	Params  []Param  `json:"params,omitempty"`  // 可以由 Admin 绑定的参数
+	// Permission 是执行这个动作需要的接口级权限（BSP），为空表示不额外要求。只用于通过、驳回：
+	// 审批节点通常是群里认领，不限人员，所以「谁有资格审批」要在这里声明。
+	Permission string  `json:"permission,omitempty"`
+	Params     []Param `json:"params,omitempty"` // 可以由 Admin 绑定的参数
 }
 
 // Param 是动作的一个可绑定参数。
@@ -192,6 +195,8 @@ func ParseManifest(raw []byte) (*Manifest, error) {
 			return nil, bad("unknown handler %q", a.Handler)
 		case len(a.Expose) == 0:
 			return nil, bad("expose is required")
+		case a.Permission != "" && a.Handler != HandlerApprove && a.Handler != HandlerReject:
+			return nil, bad("permission is only supported on %s and %s", HandlerApprove, HandlerReject)
 		case strings.HasPrefix(a.Handler, "request:") && m.Object == nil:
 			return nil, bad("handler %s needs an object definition", a.Handler)
 		case slices.Contains(a.Expose, ExposeTask) && a.View == "":
@@ -247,6 +252,15 @@ type Requester interface {
 	// Sync 查询业务方的当前状态。单据建好后立即调用一次，之后按返回的 Next 调用，Next 为零值表示到达终态。
 	Sync(ctx context.Context, r Request) (Progress, error)
 }
+
+// Repeater 是 Requester 的可选扩展：给出「重复申请」的判断依据。审批时平台列出 since 之后有相同 key 的其他申请，
+// 只提示、不拦截，由审批人决定。
+type Repeater interface {
+	Repeats(form Form, now time.Time) (keys []RepeatKey, since time.Time)
+}
+
+// RepeatKey 是一个判断依据，如「某 UID 的某种礼物」。Key 用来匹配，要稳定；Label 只用来展示。
+type RepeatKey struct{ Key, Label string }
 
 // Request 是一张申请单的快照。
 type Request struct {

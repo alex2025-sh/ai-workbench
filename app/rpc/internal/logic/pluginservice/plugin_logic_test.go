@@ -15,6 +15,8 @@ import (
 	taskservicelogic "github.com/alex2025-sh/ai-workbench/app/rpc/internal/logic/taskservice"
 	"github.com/alex2025-sh/ai-workbench/app/rpc/internal/rpctest"
 	"github.com/alex2025-sh/ai-workbench/app/rpc/pb"
+	"github.com/alex2025-sh/ai-workbench/internal/directory"
+	"github.com/alex2025-sh/ai-workbench/internal/pkg/testdb"
 	"github.com/alex2025-sh/ai-workbench/internal/source"
 )
 
@@ -692,5 +694,141 @@ func TestReviewInSameTask(t *testing.T) {
 	}
 	if _, err := taskservicelogic.NewActTaskLogic(rpctest.As(alice), f.env.Svc).ActTask(&pb.ActTaskReq{Id: id2, Action: "close"}); err != nil {
 		t.Fatalf("close after withdraw: %v", err)
+	}
+}
+
+func (f *flow) claimErr(user string, id int64) error {
+	_, err := taskservicelogic.NewClaimTaskLogic(rpctest.As(user), f.env.Svc).ClaimTask(&pb.TaskIdReq{Id: id})
+	return err
+}
+
+func (f *flow) transfer(actor string, id int64, to string) error {
+	_, err := taskservicelogic.NewTransferTaskLogic(rpctest.As(actor), f.env.Svc).TransferTask(&pb.TransferTaskReq{Id: id, AssigneeId: to, Reason: "换人"})
+	return err
+}
+
+// 审批资格：没有权限的人、申请人自己都不能认领、接手或审批，另建审批任务与同一任务里审批都一样。
+func TestReviewerMustBeQualified(t *testing.T) {
+	f := newFlow(t)
+	perms := f.env.Authz.(directory.StaticPermissions)
+	const admin = "ops@example.com"
+
+	v := f.must(alice, f.req("gift.submit", f.task, nil, f.form(nil), ""))
+	wantCode(t, f.claimErr(bob, v.FlowTaskId), codes.PermissionDenied) // 没有审批权限
+	perms[alice] = append(perms[alice], "plugin.gift.review")          // 申请人恰好也是审批人
+	err := f.claimErr(alice, v.FlowTaskId)
+	wantCode(t, err, codes.PermissionDenied)
+	if !strings.Contains(err.Error(), "自己提交") {
+		t.Fatalf("the reason should be shown: %v", err)
+	}
+	f.claim(frank)
+	wantCode(t, f.transfer(frank, v.FlowTaskId, alice), codes.PermissionDenied)
+	wantCode(t, f.transfer(admin, v.FlowTaskId, bob), codes.PermissionDenied) // admin 也不能转给没资格的人
+	if err := f.transfer(frank, v.FlowTaskId, grace); err != nil {
+		t.Fatal(err)
+	}
+	v = f.must(grace, f.req("gift.reject", 0, v, nil, "换套组"))
+
+	// 原任务转交给 bob，由 bob 重提：申请人仍是 alice，两个人都不能审批
+	if err := f.transfer(alice, f.task, bob); err != nil {
+		t.Fatal(err)
+	}
+	perms[bob] = append(perms[bob], "plugin.gift.review")
+	v = f.must(bob, f.req("gift.resubmit", f.task, f.get(bob, v.Ref), f.form(nil), ""))
+	wantCode(t, f.claimErr(bob, v.FlowTaskId), codes.PermissionDenied)
+	wantCode(t, f.claimErr(alice, v.FlowTaskId), codes.PermissionDenied)
+
+	// 认领之后才失去权限：审批时再校验一次，按钮也不显示
+	f.claim(frank)
+	saved := perms[frank]
+	perms[frank] = nil
+	_, err = f.invoke(frank, f.req("gift.approve", 0, v, nil, ""))
+	wantCode(t, err, codes.PermissionDenied)
+	if a := f.get(frank, v.Ref).AllowedActions; len(a) != 0 {
+		t.Fatalf("allowed without permission: %v", a)
+	}
+	perms[frank] = saved
+	f.must(frank, f.req("gift.approve", 0, v, nil, ""))
+
+	// 同一任务里审批；在 RM 节点上转交不受审批资格限制
+	if _, err := f.env.Sources.Push(rpctest.As(alice), source.Envelope{TaskType: "vip_gift_reminder", Key: "G1", Op: source.OpUpsert,
+		OccurredAt: f.env.Now().UnixMilli(), Fields: []byte(`{"uid":"10000001","site_id":"BYBIT","reason":"生日"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	id := f.find(alice, "vip_gift_reminder").Id
+	w := f.must(alice, f.req("gift.submit", id, nil, f.form(nil), ""))
+	wantCode(t, f.claimErr(alice, id), codes.PermissionDenied)
+	if err := f.claimErr(frank, id); err != nil {
+		t.Fatal(err)
+	}
+	f.must(frank, f.req("gift.reject", 0, w, nil, "换套组"))
+	if err := f.transfer(alice, id, "lead@example.com"); err != nil {
+		t.Fatalf("transfer on the RM node: %v", err)
+	}
+}
+
+// 重复申请：同一 UID、同一发放逻辑，在途和已发放的都提示；撤回、超过 12 个月、发放逻辑不同的不提示。只提示不拦截。
+func TestSimilarRequests(t *testing.T) {
+	f := newFlow(t)
+	push := func(key string) int64 {
+		t.Helper()
+		if _, err := f.env.Sources.Push(rpctest.As(alice), source.Envelope{TaskType: "vip_large_withdraw", Key: key, Op: source.OpUpsert,
+			OccurredAt: f.env.Now().UnixMilli(), Fields: []byte(`{"uid":"10000001","site_id":"BYBIT"}`)}); err != nil {
+			t.Fatal(err)
+		}
+		r, err := taskservicelogic.NewListTasksLogic(rpctest.As(alice), f.env.Svc).ListTasks(&pb.ListTasksReq{Scope: "mine", TaskType: "vip_large_withdraw"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range r.Items {
+			if it.BizKey == key {
+				return it.Id
+			}
+		}
+		t.Fatal("task not found")
+		return 0
+	}
+	similar := func(v *pb.ObjectView) []string {
+		var out []string
+		for _, s := range f.get(alice, v.Ref).Similar {
+			out = append(out, s.Id)
+		}
+		return out
+	}
+	a := f.must(alice, f.req("gift.submit", f.task, nil, f.form(nil), ""))
+	if len(a.Similar) != 0 {
+		t.Fatalf("first request: %v", a.Similar)
+	}
+	b := f.must(alice, f.req("gift.submit", push("W2"), nil, f.form(nil), ""))
+	if len(b.Similar) != 1 || b.Similar[0].Id != a.Ref.Id || !slices.Equal(b.Similar[0].Matched, []string{"Birthday Gift · UID 10000001"}) {
+		t.Fatalf("second request: %v", b.Similar)
+	}
+	if s := similar(a); !slices.Equal(s, []string{b.Ref.Id}) { // 两张同时在审批，互相提示
+		t.Fatalf("both pending: %v", s)
+	}
+	c := f.must(alice, f.req("gift.submit", push("W3"), nil, f.form(map[string]any{"distribute_logic": "upgrade"}), ""))
+	if len(c.Similar) != 0 {
+		t.Fatalf("another logic: %v", c.Similar)
+	}
+	f.must(alice, f.req("gift.withdraw", 0, b, nil, ""))
+	if s := similar(a); len(s) != 0 {
+		t.Fatalf("withdrawn: %v", s)
+	}
+
+	// 有提示也可以通过；审批人改了发放逻辑后，按新内容参与判断
+	if err := f.claimErr(frank, c.FlowTaskId); err != nil {
+		t.Fatal(err)
+	}
+	f.must(frank, f.req("gift.approve", 0, c, f.form(map[string]any{"distribute_logic": "birthday"}), ""))
+	f.tick(61 * time.Minute)
+	if got := f.get(alice, c.Ref); got.Phase != pb.Phase_PHASE_SUCCEEDED || len(got.Similar) != 0 {
+		t.Fatalf("issued: %v %v", got.Phase, got.Similar)
+	}
+	if s := similar(a); !slices.Equal(s, []string{c.Ref.Id}) {
+		t.Fatalf("issued within 12 months: %v", s)
+	}
+	testdb.Exec(t, f.env.Platform, "update plugin_object set updated_at = ? where object_id = ?", f.env.Now().AddDate(-1, 0, -2), c.Ref.Id)
+	if s := similar(a); len(s) != 0 {
+		t.Fatalf("older than 12 months: %v", s)
 	}
 }

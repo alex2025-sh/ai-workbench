@@ -3408,6 +3408,7 @@ type ObjectView struct {
 	ExternalId     string                 `protobuf:"bytes,15,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
 	LastError      string                 `protobuf:"bytes,16,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"` // 后台执行最近一次的错误，为空表示正常
 	History        []*ObjectEvent         `protobuf:"bytes,17,rep,name=history,proto3" json:"history,omitempty"`                      // 只在 GetObject 与 OpenAction 返回
+	Similar        []*SimilarObject       `protobuf:"bytes,18,rep,name=similar,proto3" json:"similar,omitempty"`                      // 可能重复的其他申请，只在还没建单时返回；只提示，不拦截
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -3561,6 +3562,89 @@ func (x *ObjectView) GetHistory() []*ObjectEvent {
 	return nil
 }
 
+func (x *ObjectView) GetSimilar() []*SimilarObject {
+	if x != nil {
+		return x.Similar
+	}
+	return nil
+}
+
+type SimilarObject struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	StatusLabel   string                 `protobuf:"bytes,2,opt,name=status_label,json=statusLabel,proto3" json:"status_label,omitempty"`
+	OwnerId       string                 `protobuf:"bytes,3,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
+	Matched       []string               `protobuf:"bytes,4,rep,name=matched,proto3" json:"matched,omitempty"` // 重复的内容，直接展示
+	CreatedAt     int64                  `protobuf:"varint,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SimilarObject) Reset() {
+	*x = SimilarObject{}
+	mi := &file_workbench_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SimilarObject) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SimilarObject) ProtoMessage() {}
+
+func (x *SimilarObject) ProtoReflect() protoreflect.Message {
+	mi := &file_workbench_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SimilarObject.ProtoReflect.Descriptor instead.
+func (*SimilarObject) Descriptor() ([]byte, []int) {
+	return file_workbench_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *SimilarObject) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SimilarObject) GetStatusLabel() string {
+	if x != nil {
+		return x.StatusLabel
+	}
+	return ""
+}
+
+func (x *SimilarObject) GetOwnerId() string {
+	if x != nil {
+		return x.OwnerId
+	}
+	return ""
+}
+
+func (x *SimilarObject) GetMatched() []string {
+	if x != nil {
+		return x.Matched
+	}
+	return nil
+}
+
+func (x *SimilarObject) GetCreatedAt() int64 {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return 0
+}
+
 type ObjectEvent struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Action        string                 `protobuf:"bytes,1,opt,name=action,proto3" json:"action,omitempty"`
@@ -3574,7 +3658,7 @@ type ObjectEvent struct {
 
 func (x *ObjectEvent) Reset() {
 	*x = ObjectEvent{}
-	mi := &file_workbench_proto_msgTypes[49]
+	mi := &file_workbench_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3586,7 +3670,7 @@ func (x *ObjectEvent) String() string {
 func (*ObjectEvent) ProtoMessage() {}
 
 func (x *ObjectEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_workbench_proto_msgTypes[49]
+	mi := &file_workbench_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3599,7 +3683,7 @@ func (x *ObjectEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObjectEvent.ProtoReflect.Descriptor instead.
 func (*ObjectEvent) Descriptor() ([]byte, []int) {
-	return file_workbench_proto_rawDescGZIP(), []int{49}
+	return file_workbench_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ObjectEvent) GetAction() string {
@@ -3646,7 +3730,7 @@ type GetObjectReq struct {
 
 func (x *GetObjectReq) Reset() {
 	*x = GetObjectReq{}
-	mi := &file_workbench_proto_msgTypes[50]
+	mi := &file_workbench_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3658,7 +3742,7 @@ func (x *GetObjectReq) String() string {
 func (*GetObjectReq) ProtoMessage() {}
 
 func (x *GetObjectReq) ProtoReflect() protoreflect.Message {
-	mi := &file_workbench_proto_msgTypes[50]
+	mi := &file_workbench_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3671,7 +3755,7 @@ func (x *GetObjectReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetObjectReq.ProtoReflect.Descriptor instead.
 func (*GetObjectReq) Descriptor() ([]byte, []int) {
-	return file_workbench_proto_rawDescGZIP(), []int{50}
+	return file_workbench_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *GetObjectReq) GetRef() *ObjectRef {
@@ -3693,7 +3777,7 @@ type ListObjectsReq struct {
 
 func (x *ListObjectsReq) Reset() {
 	*x = ListObjectsReq{}
-	mi := &file_workbench_proto_msgTypes[51]
+	mi := &file_workbench_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3705,7 +3789,7 @@ func (x *ListObjectsReq) String() string {
 func (*ListObjectsReq) ProtoMessage() {}
 
 func (x *ListObjectsReq) ProtoReflect() protoreflect.Message {
-	mi := &file_workbench_proto_msgTypes[51]
+	mi := &file_workbench_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3718,7 +3802,7 @@ func (x *ListObjectsReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListObjectsReq.ProtoReflect.Descriptor instead.
 func (*ListObjectsReq) Descriptor() ([]byte, []int) {
-	return file_workbench_proto_rawDescGZIP(), []int{51}
+	return file_workbench_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ListObjectsReq) GetScope() string {
@@ -3759,7 +3843,7 @@ type ListObjectsResp struct {
 
 func (x *ListObjectsResp) Reset() {
 	*x = ListObjectsResp{}
-	mi := &file_workbench_proto_msgTypes[52]
+	mi := &file_workbench_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3771,7 +3855,7 @@ func (x *ListObjectsResp) String() string {
 func (*ListObjectsResp) ProtoMessage() {}
 
 func (x *ListObjectsResp) ProtoReflect() protoreflect.Message {
-	mi := &file_workbench_proto_msgTypes[52]
+	mi := &file_workbench_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3784,7 +3868,7 @@ func (x *ListObjectsResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListObjectsResp.ProtoReflect.Descriptor instead.
 func (*ListObjectsResp) Descriptor() ([]byte, []int) {
-	return file_workbench_proto_rawDescGZIP(), []int{52}
+	return file_workbench_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ListObjectsResp) GetItems() []*ObjectView {
@@ -4058,7 +4142,7 @@ const file_workbench_proto_rawDesc = "" +
 	"\x06result\x18\x01 \x01(\x0e2\x1a.workbench.v1.InvokeResultR\x06result\x120\n" +
 	"\x06object\x18\x02 \x01(\v2\x18.workbench.v1.ObjectViewR\x06object\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12\x1b\n" +
-	"\tdata_json\x18\x04 \x01(\fR\bdataJson\"\xce\x04\n" +
+	"\tdata_json\x18\x04 \x01(\fR\bdataJson\"\x85\x05\n" +
 	"\n" +
 	"ObjectView\x12)\n" +
 	"\x03ref\x18\x01 \x01(\v2\x17.workbench.v1.ObjectRefR\x03ref\x12\x1d\n" +
@@ -4084,7 +4168,15 @@ const file_workbench_proto_rawDesc = "" +
 	"externalId\x12\x1d\n" +
 	"\n" +
 	"last_error\x18\x10 \x01(\tR\tlastError\x123\n" +
-	"\ahistory\x18\x11 \x03(\v2\x19.workbench.v1.ObjectEventR\ahistory\"u\n" +
+	"\ahistory\x18\x11 \x03(\v2\x19.workbench.v1.ObjectEventR\ahistory\x125\n" +
+	"\asimilar\x18\x12 \x03(\v2\x1b.workbench.v1.SimilarObjectR\asimilar\"\x96\x01\n" +
+	"\rSimilarObject\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
+	"\fstatus_label\x18\x02 \x01(\tR\vstatusLabel\x12\x19\n" +
+	"\bowner_id\x18\x03 \x01(\tR\aownerId\x12\x18\n" +
+	"\amatched\x18\x04 \x03(\tR\amatched\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\x05 \x01(\x03R\tcreatedAt\"u\n" +
 	"\vObjectEvent\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\tR\x06action\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x14\n" +
@@ -4175,7 +4267,7 @@ func file_workbench_proto_rawDescGZIP() []byte {
 }
 
 var file_workbench_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_workbench_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
+var file_workbench_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
 var file_workbench_proto_goTypes = []any{
 	(TaskStatus)(0),               // 0: workbench.v1.TaskStatus
 	(TaskPriority)(0),             // 1: workbench.v1.TaskPriority
@@ -4230,10 +4322,11 @@ var file_workbench_proto_goTypes = []any{
 	(*InvokeActionReq)(nil),       // 50: workbench.v1.InvokeActionReq
 	(*InvokeActionResp)(nil),      // 51: workbench.v1.InvokeActionResp
 	(*ObjectView)(nil),            // 52: workbench.v1.ObjectView
-	(*ObjectEvent)(nil),           // 53: workbench.v1.ObjectEvent
-	(*GetObjectReq)(nil),          // 54: workbench.v1.GetObjectReq
-	(*ListObjectsReq)(nil),        // 55: workbench.v1.ListObjectsReq
-	(*ListObjectsResp)(nil),       // 56: workbench.v1.ListObjectsResp
+	(*SimilarObject)(nil),         // 53: workbench.v1.SimilarObject
+	(*ObjectEvent)(nil),           // 54: workbench.v1.ObjectEvent
+	(*GetObjectReq)(nil),          // 55: workbench.v1.GetObjectReq
+	(*ListObjectsReq)(nil),        // 56: workbench.v1.ListObjectsReq
+	(*ListObjectsResp)(nil),       // 57: workbench.v1.ListObjectsResp
 }
 var file_workbench_proto_depIdxs = []int32{
 	8,  // 0: workbench.v1.ListTaskTypesResp.items:type_name -> workbench.v1.TaskTypeSummary
@@ -4280,67 +4373,68 @@ var file_workbench_proto_depIdxs = []int32{
 	52, // 41: workbench.v1.InvokeActionResp.object:type_name -> workbench.v1.ObjectView
 	46, // 42: workbench.v1.ObjectView.ref:type_name -> workbench.v1.ObjectRef
 	3,  // 43: workbench.v1.ObjectView.phase:type_name -> workbench.v1.Phase
-	53, // 44: workbench.v1.ObjectView.history:type_name -> workbench.v1.ObjectEvent
-	46, // 45: workbench.v1.GetObjectReq.ref:type_name -> workbench.v1.ObjectRef
-	5,  // 46: workbench.v1.ListObjectsReq.page:type_name -> workbench.v1.PageReq
-	52, // 47: workbench.v1.ListObjectsResp.items:type_name -> workbench.v1.ObjectView
-	10, // 48: workbench.v1.TaskTypeService.CreateTaskType:input_type -> workbench.v1.CreateTaskTypeReq
-	11, // 49: workbench.v1.TaskTypeService.ListTaskTypes:input_type -> workbench.v1.ListTaskTypesReq
-	14, // 50: workbench.v1.TaskTypeService.GetTaskType:input_type -> workbench.v1.GetTaskTypeReq
-	13, // 51: workbench.v1.TaskTypeService.ListTaskTypeVersions:input_type -> workbench.v1.TaskTypeKeyReq
-	13, // 52: workbench.v1.TaskTypeService.GetTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
-	19, // 53: workbench.v1.TaskTypeService.SaveTaskTypeDraft:input_type -> workbench.v1.SaveTaskTypeDraftReq
-	13, // 54: workbench.v1.TaskTypeService.DiscardTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
-	13, // 55: workbench.v1.TaskTypeService.ValidateTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
-	13, // 56: workbench.v1.TaskTypeService.PublishTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
-	23, // 57: workbench.v1.TaskTypeService.TrialSql:input_type -> workbench.v1.TrialSqlReq
-	25, // 58: workbench.v1.TaskTypeService.PreviewCard:input_type -> workbench.v1.PreviewCardReq
-	33, // 59: workbench.v1.TaskService.ListTasks:input_type -> workbench.v1.ListTasksReq
-	35, // 60: workbench.v1.TaskService.GetTask:input_type -> workbench.v1.TaskIdReq
-	35, // 61: workbench.v1.TaskService.ClaimTask:input_type -> workbench.v1.TaskIdReq
-	35, // 62: workbench.v1.TaskService.StartProcessing:input_type -> workbench.v1.TaskIdReq
-	39, // 63: workbench.v1.TaskService.ActTask:input_type -> workbench.v1.ActTaskReq
-	40, // 64: workbench.v1.TaskService.TransferTask:input_type -> workbench.v1.TransferTaskReq
-	41, // 65: workbench.v1.TaskService.UpdatePriority:input_type -> workbench.v1.UpdatePriorityReq
-	4,  // 66: workbench.v1.CatalogService.ListDatasources:input_type -> workbench.v1.Empty
-	4,  // 67: workbench.v1.CatalogService.ListRelations:input_type -> workbench.v1.Empty
-	42, // 68: workbench.v1.IngestService.Push:input_type -> workbench.v1.PushReq
-	4,  // 69: workbench.v1.PluginService.ListPlugins:input_type -> workbench.v1.Empty
-	48, // 70: workbench.v1.PluginService.OpenAction:input_type -> workbench.v1.OpenActionReq
-	50, // 71: workbench.v1.PluginService.InvokeAction:input_type -> workbench.v1.InvokeActionReq
-	54, // 72: workbench.v1.PluginService.GetObject:input_type -> workbench.v1.GetObjectReq
-	55, // 73: workbench.v1.PluginService.ListObjects:input_type -> workbench.v1.ListObjectsReq
-	18, // 74: workbench.v1.TaskTypeService.CreateTaskType:output_type -> workbench.v1.DraftResp
-	12, // 75: workbench.v1.TaskTypeService.ListTaskTypes:output_type -> workbench.v1.ListTaskTypesResp
-	16, // 76: workbench.v1.TaskTypeService.GetTaskType:output_type -> workbench.v1.GetTaskTypeResp
-	17, // 77: workbench.v1.TaskTypeService.ListTaskTypeVersions:output_type -> workbench.v1.ListVersionsResp
-	18, // 78: workbench.v1.TaskTypeService.GetTaskTypeDraft:output_type -> workbench.v1.DraftResp
-	20, // 79: workbench.v1.TaskTypeService.SaveTaskTypeDraft:output_type -> workbench.v1.SaveTaskTypeDraftResp
-	4,  // 80: workbench.v1.TaskTypeService.DiscardTaskTypeDraft:output_type -> workbench.v1.Empty
-	21, // 81: workbench.v1.TaskTypeService.ValidateTaskTypeDraft:output_type -> workbench.v1.ValidateResp
-	22, // 82: workbench.v1.TaskTypeService.PublishTaskTypeDraft:output_type -> workbench.v1.PublishResp
-	24, // 83: workbench.v1.TaskTypeService.TrialSql:output_type -> workbench.v1.TrialSqlResp
-	26, // 84: workbench.v1.TaskTypeService.PreviewCard:output_type -> workbench.v1.PreviewCardResp
-	34, // 85: workbench.v1.TaskService.ListTasks:output_type -> workbench.v1.ListTasksResp
-	38, // 86: workbench.v1.TaskService.GetTask:output_type -> workbench.v1.TaskDetail
-	30, // 87: workbench.v1.TaskService.ClaimTask:output_type -> workbench.v1.TaskSummary
-	30, // 88: workbench.v1.TaskService.StartProcessing:output_type -> workbench.v1.TaskSummary
-	30, // 89: workbench.v1.TaskService.ActTask:output_type -> workbench.v1.TaskSummary
-	30, // 90: workbench.v1.TaskService.TransferTask:output_type -> workbench.v1.TaskSummary
-	30, // 91: workbench.v1.TaskService.UpdatePriority:output_type -> workbench.v1.TaskSummary
-	6,  // 92: workbench.v1.CatalogService.ListDatasources:output_type -> workbench.v1.NameList
-	6,  // 93: workbench.v1.CatalogService.ListRelations:output_type -> workbench.v1.NameList
-	43, // 94: workbench.v1.IngestService.Push:output_type -> workbench.v1.PushResp
-	44, // 95: workbench.v1.PluginService.ListPlugins:output_type -> workbench.v1.ListPluginsResp
-	49, // 96: workbench.v1.PluginService.OpenAction:output_type -> workbench.v1.OpenActionResp
-	51, // 97: workbench.v1.PluginService.InvokeAction:output_type -> workbench.v1.InvokeActionResp
-	52, // 98: workbench.v1.PluginService.GetObject:output_type -> workbench.v1.ObjectView
-	56, // 99: workbench.v1.PluginService.ListObjects:output_type -> workbench.v1.ListObjectsResp
-	74, // [74:100] is the sub-list for method output_type
-	48, // [48:74] is the sub-list for method input_type
-	48, // [48:48] is the sub-list for extension type_name
-	48, // [48:48] is the sub-list for extension extendee
-	0,  // [0:48] is the sub-list for field type_name
+	54, // 44: workbench.v1.ObjectView.history:type_name -> workbench.v1.ObjectEvent
+	53, // 45: workbench.v1.ObjectView.similar:type_name -> workbench.v1.SimilarObject
+	46, // 46: workbench.v1.GetObjectReq.ref:type_name -> workbench.v1.ObjectRef
+	5,  // 47: workbench.v1.ListObjectsReq.page:type_name -> workbench.v1.PageReq
+	52, // 48: workbench.v1.ListObjectsResp.items:type_name -> workbench.v1.ObjectView
+	10, // 49: workbench.v1.TaskTypeService.CreateTaskType:input_type -> workbench.v1.CreateTaskTypeReq
+	11, // 50: workbench.v1.TaskTypeService.ListTaskTypes:input_type -> workbench.v1.ListTaskTypesReq
+	14, // 51: workbench.v1.TaskTypeService.GetTaskType:input_type -> workbench.v1.GetTaskTypeReq
+	13, // 52: workbench.v1.TaskTypeService.ListTaskTypeVersions:input_type -> workbench.v1.TaskTypeKeyReq
+	13, // 53: workbench.v1.TaskTypeService.GetTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
+	19, // 54: workbench.v1.TaskTypeService.SaveTaskTypeDraft:input_type -> workbench.v1.SaveTaskTypeDraftReq
+	13, // 55: workbench.v1.TaskTypeService.DiscardTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
+	13, // 56: workbench.v1.TaskTypeService.ValidateTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
+	13, // 57: workbench.v1.TaskTypeService.PublishTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
+	23, // 58: workbench.v1.TaskTypeService.TrialSql:input_type -> workbench.v1.TrialSqlReq
+	25, // 59: workbench.v1.TaskTypeService.PreviewCard:input_type -> workbench.v1.PreviewCardReq
+	33, // 60: workbench.v1.TaskService.ListTasks:input_type -> workbench.v1.ListTasksReq
+	35, // 61: workbench.v1.TaskService.GetTask:input_type -> workbench.v1.TaskIdReq
+	35, // 62: workbench.v1.TaskService.ClaimTask:input_type -> workbench.v1.TaskIdReq
+	35, // 63: workbench.v1.TaskService.StartProcessing:input_type -> workbench.v1.TaskIdReq
+	39, // 64: workbench.v1.TaskService.ActTask:input_type -> workbench.v1.ActTaskReq
+	40, // 65: workbench.v1.TaskService.TransferTask:input_type -> workbench.v1.TransferTaskReq
+	41, // 66: workbench.v1.TaskService.UpdatePriority:input_type -> workbench.v1.UpdatePriorityReq
+	4,  // 67: workbench.v1.CatalogService.ListDatasources:input_type -> workbench.v1.Empty
+	4,  // 68: workbench.v1.CatalogService.ListRelations:input_type -> workbench.v1.Empty
+	42, // 69: workbench.v1.IngestService.Push:input_type -> workbench.v1.PushReq
+	4,  // 70: workbench.v1.PluginService.ListPlugins:input_type -> workbench.v1.Empty
+	48, // 71: workbench.v1.PluginService.OpenAction:input_type -> workbench.v1.OpenActionReq
+	50, // 72: workbench.v1.PluginService.InvokeAction:input_type -> workbench.v1.InvokeActionReq
+	55, // 73: workbench.v1.PluginService.GetObject:input_type -> workbench.v1.GetObjectReq
+	56, // 74: workbench.v1.PluginService.ListObjects:input_type -> workbench.v1.ListObjectsReq
+	18, // 75: workbench.v1.TaskTypeService.CreateTaskType:output_type -> workbench.v1.DraftResp
+	12, // 76: workbench.v1.TaskTypeService.ListTaskTypes:output_type -> workbench.v1.ListTaskTypesResp
+	16, // 77: workbench.v1.TaskTypeService.GetTaskType:output_type -> workbench.v1.GetTaskTypeResp
+	17, // 78: workbench.v1.TaskTypeService.ListTaskTypeVersions:output_type -> workbench.v1.ListVersionsResp
+	18, // 79: workbench.v1.TaskTypeService.GetTaskTypeDraft:output_type -> workbench.v1.DraftResp
+	20, // 80: workbench.v1.TaskTypeService.SaveTaskTypeDraft:output_type -> workbench.v1.SaveTaskTypeDraftResp
+	4,  // 81: workbench.v1.TaskTypeService.DiscardTaskTypeDraft:output_type -> workbench.v1.Empty
+	21, // 82: workbench.v1.TaskTypeService.ValidateTaskTypeDraft:output_type -> workbench.v1.ValidateResp
+	22, // 83: workbench.v1.TaskTypeService.PublishTaskTypeDraft:output_type -> workbench.v1.PublishResp
+	24, // 84: workbench.v1.TaskTypeService.TrialSql:output_type -> workbench.v1.TrialSqlResp
+	26, // 85: workbench.v1.TaskTypeService.PreviewCard:output_type -> workbench.v1.PreviewCardResp
+	34, // 86: workbench.v1.TaskService.ListTasks:output_type -> workbench.v1.ListTasksResp
+	38, // 87: workbench.v1.TaskService.GetTask:output_type -> workbench.v1.TaskDetail
+	30, // 88: workbench.v1.TaskService.ClaimTask:output_type -> workbench.v1.TaskSummary
+	30, // 89: workbench.v1.TaskService.StartProcessing:output_type -> workbench.v1.TaskSummary
+	30, // 90: workbench.v1.TaskService.ActTask:output_type -> workbench.v1.TaskSummary
+	30, // 91: workbench.v1.TaskService.TransferTask:output_type -> workbench.v1.TaskSummary
+	30, // 92: workbench.v1.TaskService.UpdatePriority:output_type -> workbench.v1.TaskSummary
+	6,  // 93: workbench.v1.CatalogService.ListDatasources:output_type -> workbench.v1.NameList
+	6,  // 94: workbench.v1.CatalogService.ListRelations:output_type -> workbench.v1.NameList
+	43, // 95: workbench.v1.IngestService.Push:output_type -> workbench.v1.PushResp
+	44, // 96: workbench.v1.PluginService.ListPlugins:output_type -> workbench.v1.ListPluginsResp
+	49, // 97: workbench.v1.PluginService.OpenAction:output_type -> workbench.v1.OpenActionResp
+	51, // 98: workbench.v1.PluginService.InvokeAction:output_type -> workbench.v1.InvokeActionResp
+	52, // 99: workbench.v1.PluginService.GetObject:output_type -> workbench.v1.ObjectView
+	57, // 100: workbench.v1.PluginService.ListObjects:output_type -> workbench.v1.ListObjectsResp
+	75, // [75:101] is the sub-list for method output_type
+	49, // [49:75] is the sub-list for method input_type
+	49, // [49:49] is the sub-list for extension type_name
+	49, // [49:49] is the sub-list for extension extendee
+	0,  // [0:49] is the sub-list for field type_name
 }
 
 func init() { file_workbench_proto_init() }
@@ -4354,7 +4448,7 @@ func file_workbench_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_workbench_proto_rawDesc), len(file_workbench_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   53,
+			NumMessages:   54,
 			NumExtensions: 0,
 			NumServices:   5,
 		},

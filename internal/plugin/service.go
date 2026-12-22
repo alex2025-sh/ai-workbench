@@ -18,6 +18,7 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 
 	"github.com/alex2025-sh/ai-workbench/internal/assign"
+	"github.com/alex2025-sh/ai-workbench/internal/directory"
 	"github.com/alex2025-sh/ai-workbench/internal/model"
 	"github.com/alex2025-sh/ai-workbench/internal/task"
 	"github.com/alex2025-sh/ai-workbench/internal/tasktype"
@@ -56,6 +57,7 @@ type Service struct {
 	Types     Types
 	Tasks     *task.Store
 	Assign    *assign.Service
+	Authz     directory.Authorizer // 校验动作声明的权限；为 nil 时声明了权限的动作一律拒绝
 	Now       func() time.Time
 	ObjectURL func(pluginKey, id string) string // 单据页地址，写进 Lark 通知
 
@@ -140,6 +142,9 @@ type Data struct {
 	Locked []string `json:"locked,omitempty"` // 由任务绑定的只读参数，任何人都不能改
 	Note   string   `json:"note,omitempty"`   // 最近一次审批意见
 	Result any      `json:"result,omitempty"` // 业务方的执行结果
+	// Submitter 是当前内容的提交人（新建或重提）。原任务转交后重提的人可能不是申请人，两者都不能审批。
+	Submitter  string   `json:"submitter,omitempty"`
+	RepeatKeys []string `json:"repeat_keys,omitempty"` // 判断重复申请的依据，见 Repeater
 }
 
 // ObjectView 是返回给调用人的单据。
@@ -148,6 +153,14 @@ type ObjectView struct {
 	StatusLabel string
 	Allowed     []string
 	History     []Event
+	Similar     []Similar // 可能重复的其他申请，只在还没建单的单据上给出
+}
+
+// Similar 是一张可能重复的申请。
+type Similar struct {
+	ID, StatusLabel, Owner string
+	Matched                []string // 重复的内容，如「Birthday Gift · UID 10000001」
+	At                     time.Time
 }
 
 // Event 是单据历史中的一条。
@@ -547,12 +560,15 @@ func (s *Service) view(ctx context.Context, c Caller, o *model.PluginObject, his
 		return nil, err
 	}
 	for _, a := range m.Actions {
-		if r, ok := rules[a.Handler]; ok && s.allowed(r, a, o, flow, origin, c) == nil {
+		if r, ok := rules[a.Handler]; ok && s.allowed(ctx, r, a, o, flow, origin, c) == nil {
 			v.Allowed = append(v.Allowed, a.Key)
 		}
 	}
 	if !history {
 		return v, nil
+	}
+	if v.Similar, err = s.similar(ctx, o); err != nil {
+		return nil, err
 	}
 	rows, err := s.invocations.ListByObject(ctx, o.Id)
 	if err != nil {

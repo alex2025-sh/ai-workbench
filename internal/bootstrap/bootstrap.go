@@ -115,6 +115,7 @@ func Build(c Config, now func() time.Time, list ...plugin.Plugin) (*Services, er
 	if s.Plugins, err = plugin.New(conn, s.Registry, s.Tasks, s.Assign, now, list...); err != nil {
 		return nil, err
 	}
+	s.Plugins.Authz = s.Authz
 	s.Tasks.Guard = s.Plugins.Guard
 	if c.WebBase != "" {
 		base := strings.TrimSuffix(c.WebBase, "/")
