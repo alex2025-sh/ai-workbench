@@ -39,11 +39,54 @@ export interface Card {
 }
 
 export interface ActionOption {
-  key: 'close' | 'no_response' | 'snooze' | 'escalate' | 'link';
+  key: 'close' | 'no_response' | 'snooze' | 'escalate' | 'link' | 'plugin';
   label: string;
   snooze_ms: Int64[];
   url: string;
   next_node_name: string;
+  launch_json: Bytes; // plugin：PluginLaunch
+  disabled_reason: string; // 非空时按钮不可用
+}
+
+/** 点击按钮时交给前端插件的结构，与任务类型的 nodes[].plugin.launch 一致，input 的占位已替换。 */
+export interface PluginLaunch {
+  pluginKey: string;
+  input?: Record<string, string | number | boolean>;
+  requiresAiTarget?: boolean;
+  eventPolicies?: Record<string, { mode: 'send' | 'draft'; contextType: string }>;
+}
+
+export interface FormField {
+  name: string;
+  label: string;
+  type: FieldType;
+  required: boolean;
+  options: KV[];
+  value: string;
+}
+
+/** 前端插件的表单内容。 */
+export interface TaskForm {
+  task_id: Int64;
+  node_id: string;
+  version: Int64;
+  title: string;
+  fields: FormField[];
+  actions: string[]; // 调用人现在可以在插件里做的动作
+  note: string; // 最近一次驳回的原因
+  next_assignee: string;
+}
+
+export interface LinkedTask {
+  id: Int64;
+  rel: 'origin' | 'created';
+  task_type_name: string;
+  title: string;
+  status: TaskStatus;
+  resolution: string;
+  node_name: string;
+  assignee_id: string;
+  can_open: boolean;
 }
 
 export interface TaskSummary {
@@ -66,6 +109,8 @@ export interface TaskSummary {
   can_claim: boolean; // 待认领，调用人可以认领
   can_transfer: boolean;
   claim_node: boolean; // 当前节点是认领节点：转交时可以放回待认领
+  version: Int64;
+  by_ai: boolean; // 由 AI 代为创建
 }
 
 export interface TaskCount {
@@ -110,6 +155,7 @@ export interface TaskDetail {
   can_update_priority: boolean;
   read_only: boolean;
   transfer_count: number;
+  linked: LinkedTask[];
 }
 
 // ---- 任务类型
@@ -166,7 +212,7 @@ export interface TrialSqlResp {
 
 export type SourceKind = 'sql' | 'api' | 'kafka';
 export type FieldType = 'text' | 'number' | 'money' | 'datetime' | 'enum';
-export type ActionKey = 'close' | 'no_response' | 'snooze' | 'link' | 'escalate' | 'transfer';
+export type ActionKey = 'close' | 'no_response' | 'snooze' | 'link' | 'escalate' | 'transfer' | 'create_task' | 'submit' | 'withdraw' | 'approve' | 'reject';
 
 export interface TTField {
   name: string;
@@ -174,6 +220,7 @@ export interface TTField {
   type?: FieldType;
   pii?: 'mask_middle' | 'hash' | 'drop';
   options?: { value: string; label: string }[];
+  required?: boolean; // 审批流：提交时必填
 }
 
 /**
@@ -198,6 +245,8 @@ export interface TTNode {
   actions: ActionKey[];
   link?: { label: string; url: string };
   snooze?: string[];
+  create?: { task_type: string; fields?: Record<string, string> }; // 启用 create_task 时必填
+  plugin?: { label: string; launch: PluginLaunch }; // 有在插件里完成的动作时必填
   lark?: boolean;
 }
 

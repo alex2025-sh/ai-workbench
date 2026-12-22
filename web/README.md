@@ -30,7 +30,16 @@ Vite 把 `/byai_platform` 与 `/dev` 代理到 devgw（默认 `http://127.0.0.1:
 - `rm.alice@example.com`：我的任务中有 A1001（待审核）、A1002（已等待 48 小时，可升级：随机交给两位组长之一）；升级或转交后在「我经手的」里只读可见；
 - `lead@example.com`：我的任务中有 A1007（没有 RM，交给兜底人）；
 - `reviewer.dave@example.com` / `reviewer.erin@example.com`：「待认领」里有 A1003（超过 7 天，发到 VIP 审核群），先认领的人处理；认领后可以转交给别人或放回待认领；
+- 礼物申请：先推送一个信号（见下），`rm.alice` 点「申请礼物」提交，`coe.frank` / `coe.grace`（随机一人）点「审批」；驳回后回到 `rm.alice` 修改重提；
 - `ops@example.com`：有 `task.admin`、`task_type.publish`，可以转交任意任务、发布任务类型。
+
+推送示例数据（`vip_moment` 是信号；把 `vip_moment` 换成 `vip_gift` 就是直接创建待提交的申请）：
+
+```bash
+F=$(printf '%s' '{"uid":"10000001","site_id":"BYBIT","moment":"birthday"}' | base64 | tr -d '\n')
+curl -XPOST 127.0.0.1:8088/byai_platform/api/v1/ingest/push -H 'X-Dev-User: ops@example.com' \
+  -d "{\"task_type\":\"vip_moment\",\"key\":\"M1\",\"op\":\"upsert\",\"occurred_at\":\"$(date +%s)000\",\"fields_json\":\"$F\"}"
+```
 
 ## 目录
 
@@ -41,6 +50,7 @@ src/api/services.ts   各 service 的调用封装
 src/components/       TaskCard（后端渲染的卡片）、TaskBoardCard（工作台卡片）、TaskActions（任务操作按钮）、
                       ChainCanvas（节点链画布）、JsonEditor（CodeMirror）
 src/components/tasktype/  任务类型的四步：SourceStep、FieldsStep、NodesStep、CardStep（编辑与只读共用）
+src/plugins/          前端插件：host（宿主）、index（登记）、gift（礼物申请）
 src/pages/            MyTasks、TaskDetail、TaskTypes、TaskTypeDetail、TaskTypeEditor
 ```
 

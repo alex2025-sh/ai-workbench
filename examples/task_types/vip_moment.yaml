@@ -1,0 +1,43 @@
+# VIP 礼物时机：业务系统推送「客户快生日 / 刚升级 / 新入会」，提醒 RM 跟进，RM 可以从这里直接申请礼物。
+# 「申请礼物」创建一个 vip_gift 任务并提交到 COE，两个任务互相关联；本任务的状态不受审批结果影响，由 RM 自己处理完结。
+key: vip_moment
+namespace: cs_vip
+name: VIP 礼物时机
+description: 客户生日、升级或新入会时提醒专属 RM，可直接申请礼物。
+priority: P2
+
+source: { kind: api }
+
+fields:
+  - { name: uid, label: 用户 UID }
+  - { name: site_id, label: 站点 }
+  - name: moment
+    label: 时机
+    type: enum
+    options:
+      - { value: birthday, label: 生日 }
+      - { value: upgrade, label: 升级 }
+      - { value: welcome, label: 新入会 }
+  - { name: moment_at, label: 日期, type: datetime }
+
+card:
+  title: "VIP {uid} {moment}"
+  fields: [moment, moment_at, site_id]
+
+nodes:
+  - id: rm
+    name: RM 跟进
+    assignee: { kind: relation, relation: vip_rm, field: uid, fallback: lead@example.com }
+    actions: [create_task, close, no_response, snooze, transfer]
+    create:
+      task_type: vip_gift
+      fields: { uid: "{uid}", site_id: "{site_id}", distribute_logic: "{moment}" }
+    plugin:
+      label: 申请礼物
+      launch:
+        pluginKey: gift.application
+        input: { mode: create, uid: "{uid}" }
+        requiresAiTarget: false
+        eventPolicies:
+          submitted: { mode: send, contextType: gift_create_context }
+    lark: true

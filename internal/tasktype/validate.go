@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -100,6 +102,16 @@ func Check(t *TaskType) []Issue {
 		}
 	}
 
+	// checkRaw 检查传原始值的模板：不能引用设置了脱敏的字段，否则就绕过了脱敏。
+	checkRaw := func(path, tpl string) {
+		checkTemplate(path, tpl)
+		for _, name := range Placeholders(tpl) {
+			if fields[name].PII != "" {
+				add(path, "字段 %s 设置了脱敏，不能传原始值", name)
+			}
+		}
+	}
+
 	checkTemplate("card.title", t.Card.Title)
 	for i, name := range t.Card.Fields {
 		if _, ok := fields[name]; !ok {
@@ -107,6 +119,10 @@ func Check(t *TaskType) []Issue {
 		}
 	}
 
+	approval := t.Approval()
+	if approval {
+		checkApproval(t, add)
+	}
 	ids := map[string]bool{}
 	for i, n := range t.Nodes {
 		p := fmt.Sprintf("nodes.%d", i)
@@ -118,7 +134,7 @@ func Check(t *TaskType) []Issue {
 		if n.Has(ActionEscalate) && last {
 			add(p+".actions", "最后一个节点没有下一个节点，不能启用 escalate")
 		}
-		if !n.Has(ActionClose) && !n.Has(ActionNoResponse) && !n.Has(ActionEscalate) {
+		if !approval && !n.Has(ActionClose) && !n.Has(ActionNoResponse) && !n.Has(ActionEscalate) {
 			add(p+".actions", "节点至少要有 close、no_response、escalate 之一，否则任务无法离开该节点")
 		}
 		switch {
@@ -128,6 +144,29 @@ func Check(t *TaskType) []Issue {
 			add(p+".link", "没有启用 link，请删除链接配置")
 		case n.Link != nil:
 			checkTemplate(p+".link.url", n.Link.URL)
+		}
+		switch {
+		case n.Has(ActionCreateTask) && n.Create == nil:
+			add(p+".create", "启用了 create_task，需要填写要创建的任务类型")
+		case !n.Has(ActionCreateTask) && n.Create != nil:
+			add(p+".create", "没有启用 create_task，请删除对应配置")
+		case n.Create != nil:
+			for _, name := range slices.Sorted(maps.Keys(n.Create.Fields)) {
+				checkRaw(p+".create.fields."+name, n.Create.Fields[name])
+			}
+		}
+		needsPlugin := slices.ContainsFunc(n.Actions, func(a string) bool { return slices.Contains(PluginActions, a) })
+		switch {
+		case needsPlugin && n.Plugin == nil:
+			add(p+".plugin", "这个节点的动作在前端插件里完成，需要配置插件")
+		case !needsPlugin && n.Plugin != nil:
+			add(p+".plugin", "这个节点没有在插件里完成的动作，请删除插件配置")
+		case n.Plugin != nil:
+			for _, name := range slices.Sorted(maps.Keys(n.Plugin.Launch.Input)) {
+				if s, ok := n.Plugin.Launch.Input[name].(string); ok {
+					checkRaw(p+".plugin.launch.input."+name, s)
+				}
+			}
 		}
 		if len(n.Snooze) > 0 && !n.Has(ActionSnooze) {
 			add(p+".snooze", "没有启用 snooze，请删除推迟时长")
@@ -165,6 +204,41 @@ func Check(t *TaskType) []Issue {
 		}
 	}
 	return out
+}
+
+// checkApproval 检查审批流的约束：只能由「通过」或「撤回」完结，内置动作只开放 transfer。
+func checkApproval(t *TaskType, add func(path, format string, args ...any)) {
+	if t.Source.Kind != SourceAPI {
+		add("source.kind", "审批流的内容由提交人填写，数据源只能是 api")
+	}
+	for i, f := range t.Fields {
+		if f.PII != "" {
+			add(fmt.Sprintf("fields.%d.pii", i), "审批流的字段由提交人填写、审批人核对，不能脱敏")
+		}
+	}
+	if len(t.Nodes) < 2 {
+		add("nodes", "审批流至少要有一个提交节点和一个审批节点")
+	}
+	for i, n := range t.Nodes {
+		p := fmt.Sprintf("nodes.%d", i)
+		allowed := []string{ActionApprove, ActionReject, ActionTransfer}
+		if i == 0 {
+			allowed = []string{ActionSubmit, ActionWithdraw, ActionTransfer}
+			if !n.Has(ActionSubmit) {
+				add(p+".actions", "审批流的第一个节点必须启用 submit")
+			}
+			if n.Claim() {
+				add(p+".assignee.kind", "提交节点不能用群认领")
+			}
+		} else if !n.Has(ActionApprove) || !n.Has(ActionReject) {
+			add(p+".actions", "审批节点必须同时启用 approve 和 reject")
+		}
+		for _, a := range n.Actions {
+			if !slices.Contains(allowed, a) {
+				add(p+".actions", "审批流的这个节点不能启用 %s，只能用 %s", a, strings.Join(allowed, "、"))
+			}
+		}
+	}
 }
 
 var (
@@ -235,6 +309,7 @@ func schemaIssues(ve *jsonschema.ValidationError) []Issue {
 var fieldNames = map[string]string{
 	"key": "标识", "name": "名称", "fallback": "兜底人", "users": "候选人", "strategy": "选择策略", "chat": "Lark 群", "remind_after": "再次提醒", "relation": "业务关系", "field": "字段",
 	"datasource": "数据源连接", "schedule": "调度", "query": "查询", "title": "标题", "label": "显示名", "url": "链接地址",
+	"create": "关联任务", "plugin": "前端插件", "launch": "启动参数", "pluginKey": "插件标识", "mode": "模式", "contextType": "上下文类型", "task_type": "任务类型", "required": "必填",
 	"id": "节点 id", "actions": "动作", "nodes": "节点", "kind": "类型", "type": "类型", "pii": "脱敏",
 }
 

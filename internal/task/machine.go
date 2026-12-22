@@ -1,6 +1,7 @@
 package task
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -24,7 +25,7 @@ const (
 	EvCreate   EventKind = "created"     // 数据源出现新 key
 	EvClaim    EventKind = "claimed"     // 认领节点上，有人认领了待认领的任务
 	EvStart    EventKind = "started"     // 处理人开始处理
-	EvAct      EventKind = "acted"       // 节点动作：close / no_response / snooze / escalate
+	EvAct      EventKind = "acted"       // 节点动作：close / escalate / submit / approve / create_task ...
 	EvTransfer EventKind = "transferred" // 转交：同一节点内换处理人，或放回待认领
 	EvWake     EventKind = "woke"        // 推迟到期
 	EvRemind   EventKind = "reminded"    // 待认领超过 remind_after，再提醒一次群
@@ -46,6 +47,10 @@ type Event struct {
 	Priority   TaskPriority  // EvPriority
 	Admin      bool          // 操作人有 task.admin 权限
 	ExpectNode string        // 非空时要求任务仍在该节点（escalate 的处理人是按这个节点的下一个求出来的）
+
+	Fields        json.RawMessage // EvAct submit：提交的全部字段（已合并、已校验）
+	Created       int64           // EvAct create_task：新建的任务
+	ExpectVersion int64           // 非零时要求任务版本没变：审批人看到的内容就是现在的内容
 }
 
 // Notify 是一次要发的通知（写入 outbox，提交后投递）。
@@ -60,6 +65,7 @@ type Result struct {
 	Notify      []Notify
 	Participant string // 成为经手人的用户（转走后仍能只读查看）
 	Detail      map[string]any
+	CardExtra   []tasktype.KV // 附加在通知卡片上的内容，如驳回原因
 }
 
 // Apply 计算一次状态转移。def 是任务固定的任务类型版本。
@@ -75,13 +81,17 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 	if ev.ExpectNode != "" && ev.ExpectNode != cur.NodeID {
 		return Result{}, ErrStale
 	}
+	if ev.ExpectVersion != 0 && ev.ExpectVersion != cur.Version {
+		return Result{}, ErrStale
+	}
+	approval := def.Approval()
 	if cur.Status.IsTerminal() && ev.Kind != EvGone {
 		return Result{}, fmt.Errorf("%w: task is closed", ErrState)
 	}
 	res := Result{Detail: map[string]any{}}
 	switch ev.Kind {
 	case EvStart:
-		if cur.Status != TaskStatusPending {
+		if cur.Status != TaskStatusPending || approval {
 			return Result{}, fmt.Errorf("%w: only a pending task can be started", ErrState)
 		}
 		if cur.AssigneeID != ev.Actor {
@@ -96,6 +106,9 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 		}
 		if ev.Actor == "" {
 			return Result{}, ErrForbidden
+		}
+		if err := canReview(node, cur.Ext, ev.Actor); err != nil {
+			return Result{}, err
 		}
 		cur.Status, cur.AssigneeID, cur.RemindAt = TaskStatusPending, ev.Actor, nil
 
@@ -135,6 +148,13 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 			}
 			res.Notify = enter(&cur, next, ev.Target, ev.Now, res.Detail)
 			res.Detail["to_node"] = next.ID
+		case tasktype.ActionCreateTask:
+			cur.Ext.Links = append(slices.Clone(cur.Ext.Links), Link{TaskID: ev.Created, Rel: RelCreated})
+			res.Detail["task_id"] = ev.Created
+		default:
+			if err := review(def, node, &cur, ev, &res); err != nil {
+				return Result{}, err
+			}
 		}
 
 	case EvWake:
@@ -154,6 +174,9 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 		res.Notify = append(res.Notify, Notify{Chat: node.Assignee.Chat})
 
 	case EvGone:
+		if approval {
+			return Result{}, fmt.Errorf("%w: an approval task cannot be closed by its source", ErrState)
+		}
 		cur.Tracked = false
 		if !cur.Status.IsTerminal() {
 			closeTask(&cur, ResolutionAutoClosed, ev.Now)
@@ -172,6 +195,9 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 		}
 		if ev.Assignee == "" && !node.Claim() {
 			return Result{}, fmt.Errorf("%w: only a claim node can be put back for claiming", ErrState)
+		}
+		if err := canReview(node, cur.Ext, ev.Assignee); err != nil {
+			return Result{}, err
 		}
 		res.Detail["from"], res.Detail["to"], res.Detail["note"] = cur.AssigneeID, ev.Assignee, ev.Note
 		if cur.AssigneeID != "" {
@@ -206,6 +232,70 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 	return res, nil
 }
 
+// canReview 检查这个人能不能接手审批节点：提交过的人不能审批自己的申请，认领、转交、分配、审批都按它校验。
+func canReview(n tasktype.Node, ext Ext, user string) error {
+	if user != "" && n.Has(tasktype.ActionApprove) && ext.Submitted(user) {
+		return fmt.Errorf("%w: 提交过这个申请的人不能审批", ErrForbidden)
+	}
+	return nil
+}
+
+// review 处理审批流的动作：submit / withdraw / approve / reject。
+func review(def *tasktype.TaskType, node tasktype.Node, cur *Task, ev Event, res *Result) error {
+	first := def.Nodes[0]
+	advance := func() error {
+		next, ok := def.Next(node.ID)
+		if !ok {
+			return fmt.Errorf("%w: node %s is the last node", ErrState, node.ID)
+		}
+		if ev.Target.Assignee == "" && !next.Claim() {
+			return fmt.Errorf("%w: nobody to assign to", ErrState)
+		}
+		if err := canReview(next, cur.Ext, ev.Target.Assignee); err != nil {
+			return err
+		}
+		res.Notify = enter(cur, next, ev.Target, ev.Now, res.Detail)
+		res.Detail["to_node"] = next.ID
+		return nil
+	}
+	switch ev.Action {
+	case tasktype.ActionSubmit:
+		cur.Fields = ev.Fields
+		cur.Ext.Submitters = append(slices.DeleteFunc(slices.Clone(cur.Ext.Submitters), func(u string) bool { return u == ev.Actor }), ev.Actor)
+		return advance()
+	case tasktype.ActionWithdraw:
+		closeTask(cur, ResolutionWithdrawn, ev.Now)
+		return nil
+	case tasktype.ActionApprove:
+		if err := canReview(node, cur.Ext, ev.Actor); err != nil {
+			return err
+		}
+		if _, ok := def.Next(node.ID); ok {
+			return advance()
+		}
+		closeTask(cur, ResolutionApproved, ev.Now)
+		if first.Lark {
+			res.Notify = append(res.Notify, Notify{User: lastSubmitter(*cur)})
+			res.CardExtra = []tasktype.KV{{Label: "审批结果", Value: "已通过"}}
+		}
+		return nil
+	case tasktype.ActionReject:
+		if err := canReview(node, cur.Ext, ev.Actor); err != nil {
+			return err
+		}
+		if ev.Note == "" {
+			return fmt.Errorf("%w: a reason is required", ErrState)
+		}
+		res.Notify = enter(cur, first, assign.Target{Assignee: lastSubmitter(*cur), By: "submitter"}, ev.Now, res.Detail)
+		res.Detail["to_node"] = first.ID
+		res.CardExtra = []tasktype.KV{{Label: "驳回原因", Value: ev.Note}}
+		return nil
+	}
+	return fmt.Errorf("task: unknown action %q", ev.Action)
+}
+
+func lastSubmitter(t Task) string { return t.Ext.Submitters[len(t.Ext.Submitters)-1] }
+
 func create(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 	if t == nil || len(def.Nodes) == 0 {
 		return Result{}, fmt.Errorf("task: create needs a task and at least one node")
@@ -218,6 +308,14 @@ func create(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 	cur.Priority = TaskPriority(def.PriorityValue())
 	res := Result{Detail: map[string]any{}}
 	res.Notify = enter(&cur, def.Nodes[0], ev.Target, ev.Now, res.Detail)
+	if cur.Ext.ByAI {
+		res.Detail["by_ai"] = true
+	} else if ev.Actor != "" && ev.Actor == cur.AssigneeID {
+		res.Notify = nil // 自己刚发起的任务，不用再通知自己
+	}
+	for _, id := range cur.Ext.LinksOf(RelOrigin) {
+		res.Detail["origin_id"] = id
+	}
 	cur.Version = 1
 	res.Task = cur
 	return res, nil

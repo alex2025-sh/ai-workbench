@@ -4,9 +4,9 @@
 
 企业内部的任务平台：把业务数据（定时 SQL、API、Kafka）归一成「待办」，按配置生成任务、分配处理人，在任务工作台处理，通过 Lark 通知。首批场景是 VIP 工单提醒。
 
-**任务类型 = 数据源 + 业务字段 + 人工节点链 + 卡片**（契约见 [task-type-spec.md](task-type-spec.md)）。流程只有一种形状：start → 人工节点 A → B → C → end，`escalate` 交给下一个节点，`close` / `no_response` 结束。执行方式是任务行上的状态机，没有工作流引擎。
+**任务类型 = 数据源 + 业务字段 + 人工节点链 + 卡片**（契约见 [task-type-spec.md](task-type-spec.md)）。流程只有一种形状：start → 人工节点 A → B → C → end，`escalate` 交给下一个节点，`close` / `no_response` 结束；需要申请和审批的用同一条节点链上的审批流（提交 → 审批，驳回退回第一个节点）。执行方式是任务行上的状态机，没有工作流引擎。
 
-不做（以后真有需求再按需加，不预留抽象）：条件分支、定时节点、skill / LLM 节点、并行与汇合、退回环、旁路动作、共享组件库、变更集与审批、AI 生成配置、Lark 卡片回调。
+不做（以后真有需求再按需加，不预留抽象）：条件分支、定时节点、skill / LLM 节点、并行与汇合、任意退回（只有审批流的驳回可以回到第一个节点）、旁路动作、共享组件库、变更集与审批、AI 生成配置、Lark 卡片回调。
 
 ## 已确认的决策
 
@@ -27,6 +27,10 @@
 | 新版本对在途任务 | 在途任务按创建时的版本走完节点链；数据源扫描与字段刷新用最新版本 |
 | 发布 | 直接发布，靠 `task_type.publish` 权限控制；审批平台接入放二期 |
 | SQL | 前期由研发编写或配置；平台只开放只读从库连接，执行时只读事务、超时、行数限制 |
+| 审批流 | 任务本身就是申请记录，不建业务表；最后一级通过后任务就结束，不调用业务系统、不跟踪后续结果。只能由「通过」或「撤回」完结：不接受推送 close，内置动作只开放 `transfer` |
+| 关联任务 | 信号任务用 `create_task` 发起审批流任务，两边在 `task.ext` 里互相记录；只用于展示和跳转，状态互不影响 |
+| AI 代建 | 任务停在提交节点并标记「AI 创建」，由处理人核对后提交；AI 不能替人提交 |
+| 前端插件 | 申请、审批的界面由前端插件渲染，后端按节点配置下发启动参数 `launch`，不解释业务内容 |
 | Lark | 一期只发通知，不接卡片回调；卡片上只有 URL 按钮（在工作台处理、业务链接），所有动作在工作台完成 |
 
 ## 运行时
@@ -45,7 +49,12 @@
 | 推迟到期 | ticker | snoozed | pending，重发 Lark |
 | escalate | 处理人 | 未完结 | 进入下一个节点 |
 | close / no_response | 处理人 | 未完结 | solved |
-| key 消失 | 数据源 | 任意 | 未完结的 → solved(`auto_closed`)；解除跟踪 |
+| submit | 审批流第一个节点的处理人 | 未完结 | 写入内容、记录提交人，进入审批节点 |
+| approve | 审批节点的处理人（不能是提交过的人） | 未完结 | 进入下一个节点；最后一个节点 → solved(`approved`)，通知提交人 |
+| reject | 审批节点的处理人，必须写原因 | 未完结 | 回到第一个节点，pending，交给上次提交的人并通知 |
+| withdraw | 审批流第一个节点的处理人 | 未完结 | solved(`withdrawn`) |
+| create_task | 处理人 | 未完结 | 同一事务里创建并提交关联任务；当前任务只追加关联 |
+| key 消失 | 数据源（审批流拒绝） | 任意 | 未完结的 → solved(`auto_closed`)；解除跟踪 |
 | 转交 | 处理人（节点启用 `transfer`）或 `task.admin`，必须写原因 | 未完结 | 交给某人 → pending 并私聊新处理人；放回待认领（只限认领节点）→ unassigned 并重新通知群；节点不变 |
 | 调整优先级 | 处理人或 `task.admin` | 未完结 | 改优先级 |
 
@@ -71,7 +80,7 @@ ticker：xxl-job 每分钟触发 `wb-ticker`，做三件事：到期的 SQL 数�
 | 表 | 用途 |
 | --- | --- |
 | `task_type` / `task_type_version` | 任务类型与草稿 / 已发布版本（不可变） |
-| `task` | 任务与流程状态；`track_key` + 唯一索引保证同一 key 只有一个跟踪中的任务；`remind_at` 是待认领的再次提醒时间 |
+| `task` | 任务与流程状态；`track_key` + 唯一索引保证同一 key 只有一个跟踪中的任务；`remind_at` 是待认领的再次提醒时间；`ext`（JSON）放不参与查询的扩展信息：关联任务、审批流的提交人、是否由 AI 创建 |
 | `task_event` | 任务历史 |
 | `task_participant` | 经手人（转走后仍能只读查看） |
 | `outbox` | 待投递的 Lark 通知（`lark_user` 私聊、`lark_chat` 发群） |
@@ -86,7 +95,7 @@ ticker：xxl-job 每分钟触发 `wb-ticker`，做三件事：到期的 SQL 数�
 | 服务 | 方法 |
 | --- | --- |
 | TaskTypeService | CreateTaskType、ListTaskTypes、GetTaskType（含数据源状态）、ListTaskTypeVersions、GetTaskTypeDraft、SaveTaskTypeDraft、DiscardTaskTypeDraft、ValidateTaskTypeDraft、PublishTaskTypeDraft、TrialSql、PreviewCard |
-| TaskService | ListTasks（mine / claimable / involved）、GetTask、ClaimTask、StartProcessing、ActTask、TransferTask、UpdatePriority |
+| TaskService | ListTasks（mine / claimable / involved）、GetTask、ClaimTask、StartProcessing、ActTask、CreateLinkedTask、GetTaskForm、TransferTask、UpdatePriority |
 | CatalogService | ListDatasources、ListRelations |
 | IngestService | Push |
 

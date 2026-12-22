@@ -65,8 +65,15 @@ service TaskService {
   // 开始处理
   rpc StartProcessing(TaskIdReq) returns (TaskSummary); // POST /byai_platform/api/v1/task/start
 
-  // 节点动作：close、no_response、snooze、escalate（link 在前端打开，不经过后端）
+  // 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、withdraw、approve、reject（link 在前端打开，不经过后端）
   rpc ActTask(ActTaskReq) returns (TaskSummary); // POST /byai_platform/api/v1/task/act
+
+  // 从任务发起一个关联的审批流任务（节点启用了 create_task）。处理人发起时直接提交到审批节点；
+  // by_ai 时停在提交节点，等处理人确认后再提交
+  rpc CreateLinkedTask(CreateLinkedTaskReq) returns (TaskSummary); // POST /byai_platform/api/v1/task/create_linked
+
+  // 前端插件的表单内容：发起时是新任务的字段与默认值，提交、审批时是当前任务的内容
+  rpc GetTaskForm(TaskIdReq) returns (TaskForm); // POST /byai_platform/api/v1/task/form
 
   // 转交：同一节点内交给另一个人，或放回待认领（只限认领节点）。处理人（节点启用了 transfer）或 task.admin，必须写原因
   rpc TransferTask(TransferTaskReq) returns (TaskSummary); // POST /byai_platform/api/v1/task/transfer
@@ -263,11 +270,14 @@ message Card {
 
 // 调用人在当前节点可以执行的动作
 message ActionOption {
-  string key = 1;                // close / no_response / snooze / escalate / link
+  string key = 1;                // close / no_response / snooze / escalate / link / plugin
   string label = 2;
   repeated int64 snooze_ms = 3;  // snooze：可选的推迟时长
   string url = 4;                // link：渲染后的链接
   string next_node_name = 5;     // escalate：下一个节点
+  // plugin：点击后交给前端插件的结构 {pluginKey, input, requiresAiTarget, eventPolicies}，字段占位已替换
+  bytes launch_json = 6;
+  string disabled_reason = 7;    // 非空时按钮不可用，如已有进行中的申请
 }
 
 message TaskSummary {
@@ -292,6 +302,8 @@ message TaskSummary {
   bool can_claim = 21;     // 待认领，调用人可以认领
   bool can_transfer = 22;  // 调用人可以转交
   bool claim_node = 23;    // 当前节点是认领节点：转交时可以放回待认领
+  int64 version = 24;      // 每次变化加一；审批时带回，见 ActTaskReq.expect_version
+  bool by_ai = 25;         // 由 AI 代为创建
 }
 
 message TaskCount {
@@ -348,14 +360,57 @@ message TaskDetail {
   bool can_update_priority = 7;
   bool read_only = 8;        // 经手人只能查看
   int32 transfer_count = 9;  // 转交次数
+  repeated LinkedTask linked = 10;
 }
 
 message ActTaskReq {
   int64 id = 1;
-  string action = 2;     // close / no_response / snooze / escalate
+  string action = 2;     // close / no_response / snooze / escalate / submit / withdraw / approve / reject
   int64 snooze_ms = 3;   // snooze：必须是节点配置的选项之一
   string note = 4;
   string expect_node = 5;  // 调用人看到的节点；任务已离开该节点时拒绝，避免误操作
+  bytes fields_json = 6;   // submit：填写的字段，没有传的保持原值
+  int64 expect_version = 7;  // 调用人看到的任务版本；approve、reject 必填，保证批的就是看到的内容
+}
+
+message CreateLinkedTaskReq {
+  int64 id = 1;            // 来源任务
+  bytes fields_json = 2;   // 新任务的字段，没有传的用节点配置的默认值
+  bool by_ai = 3;          // AI 代为创建：不提交，留给处理人确认
+  string expect_node = 4;
+}
+
+message FormField {
+  string name = 1;
+  string label = 2;
+  string type = 3;  // text / number / money / datetime / enum
+  bool required = 4;
+  repeated KV options = 5;  // enum：显示名 → 取值
+  string value = 6;         // 当前值或默认值（原始值）
+}
+
+message TaskForm {
+  int64 task_id = 1;
+  string node_id = 2;
+  int64 version = 3;
+  string title = 4;             // 任务类型名，如「VIP 礼物申请」
+  repeated FormField fields = 5;
+  repeated string actions = 6;  // 调用人现在可以在插件里做的动作：create_task / submit / withdraw / approve / reject
+  string note = 7;              // 最近一次驳回的原因
+  string next_assignee = 8;     // 提交后交给谁的文字说明
+}
+
+// 关联任务。没有权限打开的也会列出标题与状态，让审批人知道申请从哪里来。
+message LinkedTask {
+  int64 id = 1;
+  string rel = 2;  // origin：我是从它发起的；created：它是从我发起的
+  string task_type_name = 3;
+  string title = 4;
+  TaskStatus status = 5;
+  string resolution = 6;
+  string node_name = 7;
+  string assignee_id = 8;
+  bool can_open = 9;
 }
 
 message TransferTaskReq {

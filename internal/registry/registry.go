@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -309,8 +311,31 @@ func (r *Registry) Validate(ctx context.Context, body json.RawMessage) (*tasktyp
 		if n.Assignee.Kind == tasktype.AssigneeRelation && !r.Refs.RelationExists(n.Assignee.Relation) {
 			issues = append(issues, tasktype.Issue{Path: fmt.Sprintf("nodes.%d.assignee.relation", i), Message: fmt.Sprintf("业务关系 %s 不存在", n.Assignee.Relation)})
 		}
+		if n.Create != nil {
+			issues = append(issues, r.createIssues(ctx, fmt.Sprintf("nodes.%d.create", i), n.Create)...)
+		}
 	}
 	return t, issues
+}
+
+// createIssues 检查 create_task 要创建的任务类型：已发布、是审批流、带过去的字段存在。
+func (r *Registry) createIssues(ctx context.Context, path string, c *tasktype.Create) []tasktype.Issue {
+	target, _, err := r.Latest(ctx, c.TaskType)
+	switch {
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrUnpublished):
+		return []tasktype.Issue{{Path: path + ".task_type", Message: fmt.Sprintf("任务类型 %s 不存在或还没有发布", c.TaskType)}}
+	case err != nil:
+		return []tasktype.Issue{{Path: path + ".task_type", Message: err.Error()}}
+	case !target.Approval():
+		return []tasktype.Issue{{Path: path + ".task_type", Message: fmt.Sprintf("任务类型 %s 不是审批流", c.TaskType)}}
+	}
+	var out []tasktype.Issue
+	for _, name := range slices.Sorted(maps.Keys(c.Fields)) {
+		if _, ok := target.Field(name); !ok {
+			out = append(out, tasktype.Issue{Path: path + ".fields." + name, Message: fmt.Sprintf("任务类型 %s 没有字段 %s", c.TaskType, name)})
+		}
+	}
+	return out
 }
 
 // Publish 校验草稿并发布为新版本，删除草稿。SQL 来源在发布后立即参与调度。

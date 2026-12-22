@@ -1,8 +1,8 @@
 // 第 2 步：业务字段。顺序即详情页的显示顺序；显示名同时用作卡片上的标签；脱敏在工作台与 Lark 都生效。
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
-import { Button, Card, Input, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { Button, Card, Checkbox, Input, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { FieldType, Issue, TaskTypeBody, TTField } from '../../api/types';
-import { fieldTypeLabel, issuesAt, IssueList, piiLabel } from './shared';
+import { approvalActions, fieldTypeLabel, issuesAt, IssueList, piiLabel } from './shared';
 
 const mono = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' } as const;
 
@@ -32,6 +32,7 @@ export function FieldsStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeB
     [fs[i], fs[i + d]] = [fs[i + d], fs[i]];
     setFields(fs);
   };
+  const approval = body.nodes.some((n) => n.actions.some((a) => approvalActions.includes(a)));
   const usedIn = (name: string) =>
     [
       body.card.title.includes(`{${name}}`) || body.card.fields?.includes(name) ? '卡片' : '',
@@ -95,6 +96,16 @@ export function FieldsStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeB
                   options={[{ value: '', label: '不脱敏' }, ...Object.entries(piiLabel).map(([value, label]) => ({ value, label }))]} />
               ),
           },
+          ...(approval
+            ? [
+                {
+                  title: '必填',
+                  width: 60,
+                  render: (_: unknown, f: TTField, i: number) =>
+                    ro ? (f.required ? '是' : '—') : <Checkbox aria-label="必填" checked={!!f.required} onChange={(e) => update(i, { required: e.target.checked || undefined })} />,
+                },
+              ]
+            : []),
           {
             title: '枚举取值',
             render: (_, f, i) =>

@@ -65,6 +65,8 @@ type Field struct {
 	Type    string       `json:"type,omitempty"`  // 缺省为 text
 	PII     string       `json:"pii,omitempty"`
 	Options []EnumOption `json:"options,omitempty"` // enum：取值与显示名
+	// Required 只用于审批流：提交时必填。
+	Required bool `json:"required,omitempty"`
 }
 
 // EnumOption 是枚举字段的一个取值。
@@ -88,10 +90,18 @@ const (
 	ActionLink       = "link"        // 打开业务系统链接，不改变状态
 	ActionEscalate   = "escalate"    // 移到下一个节点
 	ActionTransfer   = "transfer"    // 转交：同一节点内换处理人（认领节点还可以放回待认领）
+	ActionCreateTask = "create_task" // 发起一个关联的审批流任务，不改变当前任务的状态
+
+	// 以下只用于审批流（见 TaskType.Approval）。
+	ActionSubmit   = "submit"   // 第一个节点：填写内容并提交，进入下一个节点
+	ActionWithdraw = "withdraw" // 第一个节点：不申请了，任务完结
+	ActionApprove  = "approve"  // 审批节点：通过，进入下一个节点；最后一个节点通过后任务完结
+	ActionReject   = "reject"   // 审批节点：驳回，回到第一个节点，由上次提交的人修改后重新提交
 )
 
 // Actions 是全部动作，按显示顺序排列。
-var Actions = []string{ActionClose, ActionNoResponse, ActionSnooze, ActionLink, ActionEscalate, ActionTransfer}
+var Actions = []string{ActionSubmit, ActionApprove, ActionReject, ActionWithdraw, ActionCreateTask,
+	ActionClose, ActionNoResponse, ActionSnooze, ActionLink, ActionEscalate, ActionTransfer}
 
 // Node 是一个人工节点。节点按数组顺序组成升级链，escalate 移到下一个。
 type Node struct {
@@ -102,6 +112,55 @@ type Node struct {
 	Link     *Link    `json:"link,omitempty"`   // 启用 link 时必填
 	Snooze   []string `json:"snooze,omitempty"` // 可选的推迟时长，缺省为 DefaultSnooze
 	Lark     bool     `json:"lark,omitempty"`   // 分配到人、转交、推迟到期时私聊处理人（认领节点进入时总是发群）
+	Create   *Create  `json:"create,omitempty"` // 启用 create_task 时必填
+	Plugin   *Plugin  `json:"plugin,omitempty"` // 有需要填写内容或审批的动作时必填：点击按钮打开的前端插件
+}
+
+// Create 是 create_task 动作：从当前任务发起一个审批流任务，两个任务互相关联。
+type Create struct {
+	TaskType string            `json:"task_type"`        // 要创建的任务类型，必须是审批流
+	Fields   map[string]string `json:"fields,omitempty"` // 新任务的字段 → 默认值，可用当前任务的字段占位
+}
+
+// PluginActions 是在前端插件里完成的动作：任务上只显示一个打开插件的按钮，具体动作由插件调用接口执行。
+var PluginActions = []string{ActionSubmit, ActionWithdraw, ActionApprove, ActionReject, ActionCreateTask}
+
+// Plugin 是节点上打开前端插件的按钮。
+type Plugin struct {
+	Label  string `json:"label"` // 按钮文字，如「申请礼物」
+	Launch Launch `json:"launch"`
+}
+
+// Launch 是点击按钮时交给前端插件的结构。它是与前端的约定，字段用 camelCase，配置什么就传什么；
+// 后端只替换 input 里的字段占位，不解释 requiresAiTarget 与 eventPolicies。
+type Launch struct {
+	PluginKey        string                 `json:"pluginKey"`       // 如 gift.application
+	Input            map[string]any         `json:"input,omitempty"` // mode 与业务透传参数，字符串可用字段占位
+	RequiresAITarget bool                   `json:"requiresAiTarget"`
+	EventPolicies    map[string]EventPolicy `json:"eventPolicies,omitempty"` // 插件事件（如 submitted）→ 怎么交给 AI 会话
+}
+
+// EventPolicy 是插件事件的处理方式。
+type EventPolicy struct {
+	Mode        string `json:"mode"` // send：直接发给 AI 会话；draft：只填进输入框
+	ContextType string `json:"contextType"`
+}
+
+// Approval 报告任务类型是否为审批流：第一个节点提交，后面的节点逐级审批。
+//
+// 审批流的任务本身就是申请记录：字段由提交人填写，审批结束任务就结束。因此它只能由「通过」或「撤回」完结，
+// 不接受数据源的 close，内置动作只能启用 transfer（见 Check）。
+func (t *TaskType) Approval() bool {
+	for _, n := range t.Nodes {
+		if n.approval() {
+			return true
+		}
+	}
+	return false
+}
+
+func (n Node) approval() bool {
+	return n.Has(ActionSubmit) || n.Has(ActionWithdraw) || n.Has(ActionApprove) || n.Has(ActionReject)
 }
 
 // DefaultSnooze 是节点没有配置推迟时长时的选项。

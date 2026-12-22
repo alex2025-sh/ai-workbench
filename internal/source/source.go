@@ -347,15 +347,12 @@ func (r *Runner) Push(ctx context.Context, env Envelope) (bool, error) {
 	if def.Source.Kind != tasktype.SourceAPI && def.Source.Kind != tasktype.SourceKafka {
 		return false, fmt.Errorf("%w: task type %s does not accept pushes", ErrBadEnvelope, env.TaskType)
 	}
-	var cur *task.Task
-	tracked, err := r.Tasks.ListTracked(ctx, env.TaskType) // 推送量大时改为按 key 查询
+	if def.Approval() && env.Op == OpClose {
+		return false, fmt.Errorf("%w: 审批流 %s 只能由审批结束，不接受 close", ErrBadEnvelope, env.TaskType)
+	}
+	cur, err := r.Tasks.Tracked(ctx, env.TaskType, env.Key)
 	if err != nil {
 		return false, err
-	}
-	for i := range tracked {
-		if tracked[i].BizKey == env.Key {
-			cur = &tracked[i]
-		}
 	}
 	if cur != nil && env.OccurredAt < cur.SourceAt {
 		return false, nil // 比已应用的消息旧：乱序或重复投递
@@ -367,6 +364,9 @@ func (r *Runner) Push(ctx context.Context, env Envelope) (bool, error) {
 			return false, err
 		}
 		if cur != nil {
+			if def.Approval() {
+				return false, nil // 审批流的内容以提交人填写的为准，推送只负责创建，重复的 key 忽略
+			}
 			return false, r.refresh(ctx, *cur, vals, env.OccurredAt)
 		}
 		return r.create(ctx, def, version, env.Key, vals, env.OccurredAt)

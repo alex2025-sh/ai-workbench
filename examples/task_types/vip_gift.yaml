@@ -1,0 +1,59 @@
+# VIP 礼物申请（审批流）：RM 填写并提交 → COE 审批，通过后任务完结。
+# 任务本身就是申请记录，不另建业务表，也不调用业务系统。两种来源：
+#   - 从别的任务发起（见 vip_moment 的 create_task）：RM 提交后直接到 COE；
+#   - AI 或业务系统经 IngestService.Push 推送：停在 RM 节点，RM 核对后提交。
+# 审批流只能由「通过」或「撤回」完结：不接受推送 close，内置动作只能启用 transfer。
+key: vip_gift
+namespace: cs_vip
+name: VIP 礼物申请
+description: RM 为 VIP 客户申请礼物，由 COE 审批。
+priority: P1
+
+source: { kind: api }
+
+fields:
+  - { name: uid, label: 用户 UID, required: true }
+  - name: distribute_logic
+    label: 发放逻辑
+    type: enum
+    required: true
+    options:
+      - { value: birthday, label: Birthday Gift }
+      - { value: upgrade, label: Upgrade Gift }
+      - { value: welcome, label: Welcome Gift }
+  - { name: site_id, label: 站点, required: true }
+  - { name: gift_set, label: 礼物套组, required: true }
+  - { name: distribution_date, label: 计划发放时间, type: datetime, required: true }
+  - { name: remark, label: 申请原因, required: true }
+
+card:
+  title: "礼物申请：{uid} · {distribute_logic}"
+  fields: [gift_set, distribution_date, remark]
+
+nodes:
+  - id: rm
+    name: RM 申请
+    assignee: { kind: relation, relation: vip_rm, field: uid, fallback: lead@example.com }
+    actions: [submit, withdraw, transfer]
+    plugin:
+      label: 核对并提交
+      launch:
+        pluginKey: gift.application
+        input: { mode: review, uid: "{uid}" }
+        requiresAiTarget: false
+        eventPolicies:
+          submitted: { mode: send, contextType: gift_review_context }
+    lark: true
+  - id: coe
+    name: COE 审批
+    assignee: { kind: pool, users: [coe.frank@example.com, coe.grace@example.com], strategy: random }
+    actions: [approve, reject, transfer]
+    plugin:
+      label: 审批
+      launch:
+        pluginKey: gift.application
+        input: { mode: approve, uid: "{uid}" }
+        requiresAiTarget: false
+        eventPolicies:
+          submitted: { mode: send, contextType: gift_approve_context }
+    lark: true

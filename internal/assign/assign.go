@@ -14,6 +14,7 @@ package assign
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/alex2025-sh/ai-workbench/internal/tasktype"
 )
@@ -146,6 +147,15 @@ func (ClaimResolver) Kind() string { return tasktype.AssigneeClaim }
 // Resolve 实现 Resolver。
 func (ClaimResolver) Resolve(context.Context, tasktype.Assignee, tasktype.Values) (Target, error) {
 	return Target{By: tasktype.AssigneeClaim}, nil
+}
+
+// Without 返回把某些人从候选人里去掉的节点（提交过申请的人不能审批自己的申请）。只影响 pool；
+// relation 查到的人和认领人由 task.Apply 校验。
+func Without(n tasktype.Node, users []string) tasktype.Node {
+	if n.Assignee.Kind == tasktype.AssigneePool {
+		n.Assignee.Users = slices.DeleteFunc(slices.Clone(n.Assignee.Users), func(u string) bool { return slices.Contains(users, u) })
+	}
+	return n
 }
 
 // WithKey 把任务的去重 key 放进分配器可见的字段（按 key 选人的策略会用到），不写进任务。

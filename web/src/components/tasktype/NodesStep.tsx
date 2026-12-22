@@ -4,10 +4,11 @@
 import { ArrowLeftOutlined, ArrowRightOutlined, DeleteOutlined } from '@ant-design/icons';
 import { Button, Card, Checkbox, Col, Descriptions, Empty, Form, Input, Popconfirm, Radio, Row, Select, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
 import { useEffect, useState } from 'react';
-import { catalogApi } from '../../api/services';
-import type { ActionKey, Issue, TaskTypeBody, TTAssignee, TTNode } from '../../api/types';
+import { catalogApi, taskTypeApi } from '../../api/services';
+import type { ActionKey, Issue, PluginLaunch, TaskTypeBody, TTAssignee, TTNode } from '../../api/types';
+import { plugins } from '../../plugins';
 import { ChainCanvas } from '../ChainCanvas';
-import { actionHelp, actionLabel, allActions, assigneeText, issuesAt, IssueList } from './shared';
+import { actionHelp, actionLabel, allActions, approvalActions, assigneeText, issuesAt, IssueList, pluginActions } from './shared';
 
 const snoozeChoices = ['30m', '1h', '2h', '4h', '1d', '3d', '7d'];
 const snoozeText = (d: string) => d.replace('m', ' 分钟').replace('h', ' 小时').replace('d', ' 天');
@@ -33,17 +34,29 @@ function newNode(taken: string[]): TTNode {
   return { id: newNodeId(taken), name: '新节点', assignee: emptyAssignee('pool', []), actions: ['close', 'transfer'], lark: true };
 }
 
+const pairs = (m?: Record<string, unknown>) => Object.entries(m ?? {}).map(([k, v]) => `${k}=${String(v)}`).join('\n');
+const parsePairs = (text: string): Record<string, string> =>
+  Object.fromEntries(text.split('\n').map((l) => l.trim()).filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()]));
+
+const modes = [
+  { value: 'create', label: 'create（发起）' },
+  { value: 'review', label: 'review（核对、修改）' },
+  { value: 'approve', label: 'approve（审批）' },
+];
+
 const emailLike = /^[^\s@]+@[^\s@]+$/;
 
 export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBody) => void; issues: Issue[]; selected?: string; onSelect?: (id?: string) => void }) {
   const { body, onChange } = props;
   const ro = !onChange;
   const [relations, setRelations] = useState<string[]>([]);
+  const [types, setTypes] = useState<{ value: string; label: string }[]>([]);
   const [sel, setSel] = useState<string | undefined>(props.selected ?? (ro ? undefined : body.nodes[0]?.id));
   useEffect(() => setSel((s) => props.selected ?? s), [props.selected]);
   useEffect(() => {
     if (ro) return;
     catalogApi.relations().then((r) => setRelations(r.names), () => undefined);
+    taskTypeApi.list().then((r) => setTypes(r.items.filter((x) => x.latest_version > 0).map((x) => ({ value: x.key, label: `${x.name}（${x.key}）` }))), () => undefined);
   }, [ro]);
 
   const nodes = body.nodes;
@@ -66,8 +79,17 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
     const patch: Partial<TTNode> = { actions };
     if (a === 'link') patch.link = on ? node!.link ?? { label: '打开业务系统', url: '' } : undefined;
     if (a === 'snooze' && !on) patch.snooze = undefined;
+    if (a === 'create_task') patch.create = on ? node!.create ?? { task_type: '', fields: {} } : undefined;
+    if (!actions.some((x) => pluginActions.includes(x))) patch.plugin = undefined;
+    else if (!node!.plugin)
+      patch.plugin = {
+        label: actionLabel[a],
+        launch: { pluginKey: Object.keys(plugins)[0], input: { mode: a === 'create_task' ? 'create' : a === 'approve' || a === 'reject' ? 'approve' : 'review' }, requiresAiTarget: false },
+      };
     update(patch);
   };
+
+  const setLaunch = (patch: Partial<PluginLaunch>) => update({ plugin: { ...node!.plugin!, launch: { ...node!.plugin!.launch, ...patch } } });
 
   const canvas = (
     <ChainCanvas
@@ -114,13 +136,14 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
               render: (_, n) => (
                 <Space size={[4, 4]} wrap>
                   {n.actions.map((a) => (
-                    <Tooltip key={a} title={a === 'link' ? n.link?.url : a === 'snooze' ? (n.snooze?.length ? n.snooze : ['1h', '4h', '1d']).map(snoozeText).join('、') : actionHelp[a]}>
+                    <Tooltip key={a} title={a === 'link' ? n.link?.url : a === 'create_task' ? `创建 ${n.create?.task_type}` : a === 'snooze' ? (n.snooze?.length ? n.snooze : ['1h', '4h', '1d']).map(snoozeText).join('、') : actionHelp[a]}>
                       <Tag>{a === 'link' ? n.link?.label : actionLabel[a]}</Tag>
                     </Tooltip>
                   ))}
                 </Space>
               ),
             },
+            { title: '前端插件', render: (_, n) => (n.plugin ? <Tooltip title={<pre style={{ margin: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}>{JSON.stringify(n.plugin.launch, null, 2)}</pre>}><Tag>{n.plugin.label} · {n.plugin.launch.pluginKey}</Tag></Tooltip> : '—') },
             { title: 'Lark 通知', render: (_, n) => (n.lark ? '是' : '否') },
           ]}
         />
@@ -219,6 +242,7 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
                     return (
                       <Checkbox key={key} checked={node.actions.includes(key)} disabled={disabled} onChange={(e) => toggleAction(key, e.target.checked)}>
                         {actionLabel[key]}
+                        {approvalActions.includes(key) && <Tag style={{ marginInlineStart: 6 }}>审批流</Tag>}
                         <Typography.Text type="secondary" style={{ marginInlineStart: 8, fontSize: 12 }}>
                           {disabled ? '最后一个节点不能升级' : key === 'escalate' ? `交给「${nodes[idx + 1]?.name}」` : actionHelp[key]}
                         </Typography.Text>
@@ -236,6 +260,63 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
                     <Input value={node.link?.url} onChange={(e) => update({ link: { label: node.link?.label ?? '', url: e.target.value } })} placeholder="https://.../{appeal_id}" />
                   </Form.Item>
                 </Space>
+              )}
+              {node.create && (
+                <Space wrap align="start">
+                  <Form.Item label="创建哪个任务" tooltip="只能选已发布的审批流" style={{ marginBottom: 12, width: 260 }}>
+                    <Select value={node.create.task_type || undefined} options={types} onChange={(v) => update({ create: { ...node.create!, task_type: v } })} placeholder="选择任务类型" />
+                  </Form.Item>
+                  <Form.Item label="带过去的字段" tooltip="每行一个：新任务的字段=默认值，可用 {字段名} 占位" style={{ marginBottom: 12, width: 300 }}>
+                    <Input.TextArea key={`${node.id}-create`} autoSize={{ minRows: 2, maxRows: 8 }} defaultValue={pairs(node.create.fields)} onBlur={(e) => update({ create: { ...node.create!, fields: parsePairs(e.target.value) } })} placeholder="uid={uid}" />
+                  </Form.Item>
+                </Space>
+              )}
+              {node.plugin && (
+                <Card size="small" title="前端插件" style={{ marginBottom: 12 }}>
+                  <Space wrap align="start">
+                    <Form.Item label="按钮文字" style={{ marginBottom: 12, width: 140 }}>
+                      <Input value={node.plugin.label} onChange={(e) => update({ plugin: { ...node.plugin!, label: e.target.value } })} />
+                    </Form.Item>
+                    <Form.Item label="插件" style={{ marginBottom: 12, width: 180 }}>
+                      <Select value={node.plugin.launch.pluginKey} options={Object.keys(plugins).map((k) => ({ value: k, label: k }))} onChange={(v) => setLaunch({ pluginKey: v })} />
+                    </Form.Item>
+                    <Form.Item label="mode" style={{ marginBottom: 12, width: 190 }}>
+                      <Select value={node.plugin.launch.input?.mode as string} options={modes} onChange={(v) => setLaunch({ input: { ...node.plugin!.launch.input, mode: v } })} />
+                    </Form.Item>
+                  </Space>
+                  <Form.Item label="业务透传参数" tooltip="每行一个：参数=值，可用 {字段名} 占位；连同 mode 一起放进 input" style={{ marginBottom: 12, maxWidth: 380 }}>
+                    <Input.TextArea
+                      key={`${node.id}-input`}
+                      autoSize={{ minRows: 1, maxRows: 6 }}
+                      defaultValue={pairs(Object.fromEntries(Object.entries(node.plugin.launch.input ?? {}).filter(([k]) => k !== 'mode')))}
+                      onBlur={(e) => setLaunch({ input: { ...(node.plugin!.launch.input?.mode ? { mode: node.plugin!.launch.input.mode } : {}), ...parsePairs(e.target.value) } })}
+                      placeholder="uid={uid}"
+                    />
+                  </Form.Item>
+                  <Space wrap align="start">
+                    <Form.Item label="提交后" tooltip="把结果交给 AI 对话框；没有 AI 对话框时忽略" style={{ marginBottom: 0, width: 200 }}>
+                      <Select
+                        value={node.plugin.launch.eventPolicies?.submitted?.mode ?? ''}
+                        options={[{ value: '', label: '不通知 AI' }, { value: 'send', label: '直接发给 AI' }, { value: 'draft', label: '填进 AI 输入框' }]}
+                        onChange={(v) => {
+                          const { submitted, ...rest } = node.plugin!.launch.eventPolicies ?? {};
+                          setLaunch({ eventPolicies: v ? { ...rest, submitted: { mode: v as 'send' | 'draft', contextType: submitted?.contextType ?? '' } } : rest });
+                        }}
+                      />
+                    </Form.Item>
+                    {node.plugin.launch.eventPolicies?.submitted && (
+                      <Form.Item label="contextType" style={{ marginBottom: 0, width: 220 }}>
+                        <Input
+                          value={node.plugin.launch.eventPolicies.submitted.contextType}
+                          onChange={(e) => setLaunch({ eventPolicies: { ...node.plugin!.launch.eventPolicies, submitted: { ...node.plugin!.launch.eventPolicies!.submitted, contextType: e.target.value.trim() } } })}
+                        />
+                      </Form.Item>
+                    )}
+                    <Form.Item label="requiresAiTarget" tooltip="有 AI 对话框时才生效" style={{ marginBottom: 0 }}>
+                      <Switch checked={!!node.plugin.launch.requiresAiTarget} onChange={(v) => setLaunch({ requiresAiTarget: v })} />
+                    </Form.Item>
+                  </Space>
+                </Card>
               )}
               {node.actions.includes('snooze') && (
                 <Form.Item label="推迟时长" style={{ marginBottom: 12 }}>

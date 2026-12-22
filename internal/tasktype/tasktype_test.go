@@ -44,7 +44,7 @@ func TestValidateIssues(t *testing.T) {
 		{"link without config", `"link":{"label":"打开工单","url":"https://risk.example.com/appeal/{appeal_id}"},`, ``, "nodes.0.link"},
 		{"bad cron", `"schedule":"*/1 * * * *"`, `"schedule":"every minute"`, "source.schedule"},
 		{"write query", `select concat`, `delete from appeal; select concat`, "source.query"},
-		{"unknown action", `"actions":["close","no_response","snooze","transfer"]`, `"actions":["close","approve"]`, "nodes.1.actions.1"},
+		{"unknown action", `"actions":["close","no_response","snooze","transfer"]`, `"actions":["close","forward"]`, "nodes.1.actions.1"},
 		{"empty pool", `"users":["lead@example.com","lead.carol@example.com"]`, `"users":[]`, "nodes.1.assignee.users"},
 		{"missing fallback", `"fallback":"lead@example.com",`, ``, "nodes.0.assignee"},
 		{"relation field", `"field":"uid"`, `"field":"user_id"`, "nodes.0.assignee.field"},
@@ -132,5 +132,33 @@ func TestRenderCard(t *testing.T) {
 	}
 	if c.Link == nil || c.Link.Value != "https://risk.example.com/appeal/A1001" {
 		t.Errorf("link = %+v", c.Link)
+	}
+}
+
+// 审批流与关联任务的约束。
+func TestValidateApproval(t *testing.T) {
+	gift, moment := string(load(t, "vip_gift.yaml")), string(load(t, "vip_moment.yaml"))
+	for name, c := range map[string]struct{ body, old, new, path string }{
+		"other built-in action": {gift, `["submit","withdraw","transfer"]`, `["submit","withdraw","transfer","close"]`, "nodes.0.actions"},
+		"snooze on review":      {gift, `["approve","reject","transfer"]`, `["approve","reject","snooze"]`, "nodes.1.actions"},
+		"no reject":             {gift, `["approve","reject","transfer"]`, `["approve"]`, "nodes.1.actions"},
+		"kafka source":          {gift, `{"kind":"api"}`, `{"kind":"kafka"}`, "source.kind"},
+		"masked field":          {gift, `"label":"站点"`, `"label":"站点","pii":"hash"`, "fields.2.pii"},
+		"masked passthrough":    {moment, `"label":"用户 UID"`, `"label":"用户 UID","pii":"mask_middle"`, "nodes.0.create.fields.uid"},
+		"unknown placeholder":   {moment, `"mode":"create","uid":"{uid}"`, `"mode":"create","uid":"{user}"`, "nodes.0.plugin.launch.input.uid"},
+		"bad event mode":        {moment, `"mode":"send"`, `"mode":"later"`, "nodes.0.plugin.launch.eventPolicies.submitted.mode"},
+		"no plugin":             {moment, `"plugin":`, `"plugin_":`, "nodes.0"},
+	} {
+		if !strings.Contains(c.body, c.old) {
+			t.Fatalf("%s: %s not in the example: %s", name, c.old, c.body)
+		}
+		_, issues := Validate([]byte(strings.Replace(c.body, c.old, c.new, 1)))
+		found := false
+		for _, i := range issues {
+			found = found || i.Path == c.path
+		}
+		if !found {
+			t.Errorf("%s: want issue at %s, got %v", name, c.path, issues)
+		}
 	}
 }

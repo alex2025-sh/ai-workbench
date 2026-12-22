@@ -13,7 +13,7 @@ import (
 	"github.com/alex2025-sh/ai-workbench/internal/tasktype"
 )
 
-// TestEnv 是端到端测试的环境：临时平台库、mock 业务库、三个 VIP 示例已发布、可拨动的时钟。
+// TestEnv 是端到端测试的环境：临时平台库、mock 业务库、全部示例已发布、可拨动的时钟。
 type TestEnv struct {
 	*Services
 	Platform string // 平台库 DSN

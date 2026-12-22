@@ -47,10 +47,22 @@ func (s *TaskServiceServer) StartProcessing(ctx context.Context, in *pb.TaskIdRe
 	return l.StartProcessing(in)
 }
 
-// 节点动作：close、no_response、snooze、escalate（link 在前端打开，不经过后端）
+// 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、withdraw、approve、reject（link 在前端打开，不经过后端）
 func (s *TaskServiceServer) ActTask(ctx context.Context, in *pb.ActTaskReq) (*pb.TaskSummary, error) {
 	l := taskservicelogic.NewActTaskLogic(ctx, s.svcCtx)
 	return l.ActTask(in)
+}
+
+// 从任务发起一个关联的审批流任务（节点启用了 create_task）。处理人发起时直接提交到审批节点；
+func (s *TaskServiceServer) CreateLinkedTask(ctx context.Context, in *pb.CreateLinkedTaskReq) (*pb.TaskSummary, error) {
+	l := taskservicelogic.NewCreateLinkedTaskLogic(ctx, s.svcCtx)
+	return l.CreateLinkedTask(in)
+}
+
+// 前端插件的表单内容：发起时是新任务的字段与默认值，提交、审批时是当前任务的内容
+func (s *TaskServiceServer) GetTaskForm(ctx context.Context, in *pb.TaskIdReq) (*pb.TaskForm, error) {
+	l := taskservicelogic.NewGetTaskFormLogic(ctx, s.svcCtx)
+	return l.GetTaskForm(in)
 }
 
 // 转交：同一节点内交给另一个人，或放回待认领（只限认领节点）。处理人（节点启用了 transfer）或 task.admin，必须写原因

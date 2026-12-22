@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -122,8 +123,8 @@ func PermsOf(ctx context.Context, s *svc.ServiceContext, def *tasktype.TaskType,
 	}
 	mine := t.AssigneeID != "" && t.AssigneeID == c.User
 	p.Act = mine
-	p.Start = t.Status == task.TaskStatusPending && mine
-	p.Claim = t.Status == task.TaskStatusUnassigned && node.Claim()
+	p.Start = t.Status == task.TaskStatusPending && mine && !def.Approval() // 审批流只有提交和审批，没有「开始处理」
+	p.Claim = t.Status == task.TaskStatusUnassigned && node.Claim() && !(node.Has(tasktype.ActionApprove) && t.Ext.Submitted(c.User))
 	p.Transfer = c.Admin || (mine && node.Has(tasktype.ActionTransfer))
 	return p, nil
 }
@@ -138,10 +139,10 @@ func Summary(ctx context.Context, s *svc.ServiceContext, t *task.Task, c Caller)
 	if err != nil {
 		return nil, err
 	}
-	return summary(def, t, p), nil
+	return summary(ctx, s, def, t, p)
 }
 
-func summary(def *tasktype.TaskType, t *task.Task, p Perms) *pb.TaskSummary {
+func summary(ctx context.Context, s *svc.ServiceContext, def *tasktype.TaskType, t *task.Task, p Perms) (*pb.TaskSummary, error) {
 	vals := tasktype.DecodeValues(t.Fields)
 	out := &pb.TaskSummary{
 		Id: t.ID, TaskTypeKey: t.TaskType, TaskTypeName: def.Name, TaskTypeVersion: int32(t.TypeVersion), BizKey: t.BizKey,
@@ -149,15 +150,22 @@ func summary(def *tasktype.TaskType, t *task.Task, p Perms) *pb.TaskSummary {
 		AssigneeId: t.AssigneeID, NodeId: t.NodeID, Resolution: string(t.Resolution),
 		SnoozeUntil: Millis(t.SnoozeUntil), CreatedAt: t.CreatedAt.UnixMilli(), UpdatedAt: t.UpdatedAt.UnixMilli(),
 		Card:     CardPB(def.RenderCard(t.NodeID, t.BizKey, vals, "")),
-		CanStart: p.Start, CanClaim: p.Claim, CanTransfer: p.Transfer,
+		CanStart: p.Start, CanClaim: p.Claim, CanTransfer: p.Transfer, Version: t.Version, ByAi: t.Ext.ByAI,
 	}
 	node, _, ok := def.Node(t.NodeID)
 	if !ok {
-		return out
+		return out, nil
 	}
 	out.ClaimNode = node.Claim()
+	if p.Act && node.Plugin != nil {
+		o, err := pluginOption(ctx, s, t, node, vals)
+		if err != nil {
+			return nil, err
+		}
+		out.Actions = append(out.Actions, o)
+	}
 	for _, a := range tasktype.Actions {
-		if !node.Has(a) {
+		if !node.Has(a) || slices.Contains(tasktype.PluginActions, a) {
 			continue
 		}
 		switch a {
@@ -187,7 +195,7 @@ func summary(def *tasktype.TaskType, t *task.Task, p Perms) *pb.TaskSummary {
 		}
 		out.Actions = append(out.Actions, o)
 	}
-	return out
+	return out, nil
 }
 
 // Detail 组装 TaskDetail。
@@ -207,13 +215,20 @@ func Detail(ctx context.Context, s *svc.ServiceContext, t *task.Task, c Caller) 
 	if err != nil {
 		return nil, err
 	}
+	sum, err := summary(ctx, s, def, t, p)
+	if err != nil {
+		return nil, err
+	}
 	out := &pb.TaskDetail{
-		Task:              summary(def, t, p),
+		Task:              sum,
 		CanUpdatePriority: !t.Status.IsTerminal() && ((t.AssigneeID != "" && t.AssigneeID == c.User) || c.Admin),
 	}
 	out.ReadOnly = !p.Act && !p.Claim && !p.Transfer
 	for _, kv := range def.Masked(t.BizKey, tasktype.DecodeValues(t.Fields)) {
 		out.Fields = append(out.Fields, &pb.KV{Label: kv.Label, Value: kv.Value})
+	}
+	if out.Linked, err = linkedPB(ctx, s, t, c); err != nil {
+		return nil, err
 	}
 	visited := map[string]bool{t.NodeID: true}
 	for _, h := range hist {

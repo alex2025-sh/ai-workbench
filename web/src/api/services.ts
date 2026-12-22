@@ -9,6 +9,7 @@ import type {
   PageReq,
   Scope,
   TaskDetail,
+  TaskForm,
   TaskPriority,
   TaskStatus,
   TaskSummary,
@@ -22,7 +23,12 @@ export const taskApi = {
     call<ListTasksResp>('task/list', req),
   get: (id: string) => call<TaskDetail>('task/get', { id }),
   start: (id: string) => call<TaskSummary>('task/start', { id }),
-  act: (req: { id: string; action: string; snooze_ms?: string; note?: string; expect_node?: string }) => call<TaskSummary>('task/act', req),
+  act: (req: { id: string; action: string; snooze_ms?: string; note?: string; expect_node?: string; expect_version?: string; fields_json?: string }) =>
+    call<TaskSummary>('task/act', req),
+  /** 从任务发起关联的审批流任务，直接提交到审批节点。 */
+  createLinked: (req: { id: string; fields_json: string; expect_node?: string }) => call<TaskSummary>('task/create_linked', req),
+  /** 前端插件的表单内容。 */
+  form: (id: string) => call<TaskForm>('task/form', { id }),
   claim: (id: string) => call<TaskSummary>('task/claim', { id }),
   /** assignee_id 为空表示放回待认领（只限认领节点）。 */
   transfer: (req: { id: string; assignee_id: string; reason: string; expect_node?: string }) => call<TaskSummary>('task/transfer', req),
