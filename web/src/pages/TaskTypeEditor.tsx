@@ -14,7 +14,7 @@ import { JsonEditor } from '../components/JsonEditor';
 import { CardStep } from '../components/tasktype/CardStep';
 import { FieldsStep } from '../components/tasktype/FieldsStep';
 import { NodesStep } from '../components/tasktype/NodesStep';
-import { stepOf, steps } from '../components/tasktype/shared';
+import { GiftNotice, stepOf, steps } from '../components/tasktype/shared';
 import { SourceStep, type Trial } from '../components/tasktype/SourceStep';
 import { useIdentity } from '../identity';
 
@@ -225,6 +225,7 @@ export default function TaskTypeEditor() {
           }
         />
       )}
+      <GiftNotice body={body} />
       <Steps
         current={step}
         onChange={setStep}

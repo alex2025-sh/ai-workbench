@@ -3,6 +3,7 @@ package rpcx
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/alex2025-sh/ai-workbench/app/rpc/internal/identity"
 	"github.com/alex2025-sh/ai-workbench/app/rpc/internal/svc"
 	"github.com/alex2025-sh/ai-workbench/app/rpc/pb"
+	"github.com/alex2025-sh/ai-workbench/internal/gift"
 	"github.com/alex2025-sh/ai-workbench/internal/registry"
 	"github.com/alex2025-sh/ai-workbench/internal/source"
 	"github.com/alex2025-sh/ai-workbench/internal/task"
@@ -40,7 +42,7 @@ func Err(err error) error {
 		code = codes.Aborted
 	case errors.Is(err, registry.ErrExists):
 		code = codes.AlreadyExists
-	case errors.Is(err, source.ErrBadEnvelope):
+	case errors.Is(err, source.ErrBadEnvelope), errors.Is(err, gift.ErrInvalid):
 		code = codes.InvalidArgument
 	}
 	return status.Error(code, err.Error())
@@ -122,7 +124,7 @@ func PermsOf(ctx context.Context, s *svc.ServiceContext, def *tasktype.TaskType,
 	}
 	mine := t.AssigneeID != "" && t.AssigneeID == c.User
 	p.Act = mine
-	p.Start = t.Status == task.TaskStatusPending && mine
+	p.Start = t.Status == task.TaskStatusPending && mine && !tasktype.IsGift(t.TaskType)
 	p.Claim = t.Status == task.TaskStatusUnassigned && node.Claim()
 	p.Transfer = c.Admin || (mine && node.Has(tasktype.ActionTransfer))
 	return p, nil
@@ -138,10 +140,10 @@ func Summary(ctx context.Context, s *svc.ServiceContext, t *task.Task, c Caller)
 	if err != nil {
 		return nil, err
 	}
-	return summary(def, t, p), nil
+	return summary(ctx, s, def, t, p)
 }
 
-func summary(def *tasktype.TaskType, t *task.Task, p Perms) *pb.TaskSummary {
+func summary(ctx context.Context, s *svc.ServiceContext, def *tasktype.TaskType, t *task.Task, p Perms) (*pb.TaskSummary, error) {
 	vals := tasktype.DecodeValues(t.Fields)
 	out := &pb.TaskSummary{
 		Id: t.ID, TaskTypeKey: t.TaskType, TaskTypeName: def.Name, TaskTypeVersion: int32(t.TypeVersion), BizKey: t.BizKey,
@@ -149,13 +151,26 @@ func summary(def *tasktype.TaskType, t *task.Task, p Perms) *pb.TaskSummary {
 		AssigneeId: t.AssigneeID, NodeId: t.NodeID, Resolution: string(t.Resolution),
 		SnoozeUntil: Millis(t.SnoozeUntil), CreatedAt: t.CreatedAt.UnixMilli(), UpdatedAt: t.UpdatedAt.UnixMilli(),
 		Card:     CardPB(def.RenderCard(t.NodeID, t.BizKey, vals, "")),
-		CanStart: p.Start, CanClaim: p.Claim, CanTransfer: p.Transfer,
+		CanStart: p.Start, CanClaim: p.Claim, CanTransfer: p.Transfer, Version: t.Version, ByAi: t.Ext.ByAI,
 	}
 	node, _, ok := def.Node(t.NodeID)
 	if !ok {
-		return out
+		return out, nil
 	}
 	out.ClaimNode = node.Claim()
+	if p.Act {
+		b, err := s.Gift.Button(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		if b != nil {
+			launch, err := json.Marshal(b.Launch)
+			if err != nil {
+				return nil, err
+			}
+			out.Actions = append(out.Actions, &pb.ActionOption{Key: "plugin", Label: b.Label, LaunchJson: launch, DisabledReason: b.Disabled})
+		}
+	}
 	for _, a := range tasktype.Actions {
 		if !node.Has(a) {
 			continue
@@ -173,6 +188,9 @@ func summary(def *tasktype.TaskType, t *task.Task, p Perms) *pb.TaskSummary {
 			continue
 		}
 		o := &pb.ActionOption{Key: a, Label: ActionLabels[a]}
+		if a == tasktype.ActionClose && tasktype.IsGift(t.TaskType) {
+			o.Label = "关闭"
+		}
 		switch a {
 		case tasktype.ActionSnooze:
 			for _, d := range node.SnoozeOptions() {
@@ -187,7 +205,42 @@ func summary(def *tasktype.TaskType, t *task.Task, p Perms) *pb.TaskSummary {
 		}
 		out.Actions = append(out.Actions, o)
 	}
-	return out
+	return out, nil
+}
+
+// linked 组装关联任务。没有权限打开的只有标题与状态。
+func linked(ctx context.Context, s *svc.ServiceContext, t *task.Task, c Caller) ([]*pb.LinkedTask, error) {
+	ids := t.Ext.LinkedIDs
+	if t.Ext.OriginID != 0 {
+		ids = append([]int64{t.Ext.OriginID}, ids...)
+	}
+	var out []*pb.LinkedTask
+	for _, id := range ids {
+		l, err := s.Tasks.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		def, err := s.Registry.Load(ctx, l.TaskType, l.TypeVersion)
+		if err != nil {
+			return nil, err
+		}
+		can, err := s.Tasks.CanView(ctx, l, c.User, c.Admin)
+		if err != nil {
+			return nil, err
+		}
+		card := def.RenderCard(l.NodeID, l.BizKey, tasktype.DecodeValues(l.Fields), "")
+		out = append(out, &pb.LinkedTask{Id: l.ID, Origin: id == t.Ext.OriginID, TaskTypeName: def.Name, Title: card.Title,
+			Status: pb.TaskStatus(task.StatusToProto(l.Status)), Resolution: string(l.Resolution), NodeName: card.NodeName,
+			AssigneeId: l.AssigneeID, CanOpen: can, Job: jobPB(l.Ext.Job)})
+	}
+	return out, nil
+}
+
+func jobPB(j *task.Job) *pb.JobResult {
+	if j == nil {
+		return nil
+	}
+	return &pb.JobResult{Status: j.Status, Id: j.ID, Error: j.Error, Uncertain: j.Uncertain}
 }
 
 // Detail 组装 TaskDetail。
@@ -207,13 +260,21 @@ func Detail(ctx context.Context, s *svc.ServiceContext, t *task.Task, c Caller) 
 	if err != nil {
 		return nil, err
 	}
+	sum, err := summary(ctx, s, def, t, p)
+	if err != nil {
+		return nil, err
+	}
 	out := &pb.TaskDetail{
-		Task:              summary(def, t, p),
+		Task:              sum,
+		Job:               jobPB(t.Ext.Job),
 		CanUpdatePriority: !t.Status.IsTerminal() && ((t.AssigneeID != "" && t.AssigneeID == c.User) || c.Admin),
 	}
 	out.ReadOnly = !p.Act && !p.Claim && !p.Transfer
 	for _, kv := range def.Masked(t.BizKey, tasktype.DecodeValues(t.Fields)) {
 		out.Fields = append(out.Fields, &pb.KV{Label: kv.Label, Value: kv.Value})
+	}
+	if out.Linked, err = linked(ctx, s, t, c); err != nil {
+		return nil, err
 	}
 	visited := map[string]bool{t.NodeID: true}
 	for _, h := range hist {
@@ -230,8 +291,12 @@ func Detail(ctx context.Context, s *svc.ServiceContext, t *task.Task, c Caller) 
 			DetailJson: h.Detail, At: h.At.UnixMilli()})
 	}
 	for _, n := range def.Nodes {
+		actions := n.Actions
+		if tasktype.IsGift(def.Key) {
+			actions = gift.NodeActions(n)
+		}
 		out.Nodes = append(out.Nodes, &pb.NodeView{Id: n.ID, Name: n.Name, Assignee: AssigneeText(def, n.Assignee),
-			Current: n.ID == t.NodeID && !t.Status.IsTerminal(), Visited: visited[n.ID], Actions: n.Actions})
+			Current: n.ID == t.NodeID && !t.Status.IsTerminal(), Visited: visited[n.ID], Actions: actions})
 	}
 	return out, nil
 }

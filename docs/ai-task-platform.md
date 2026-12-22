@@ -64,6 +64,36 @@
 
 ticker：xxl-job 每分钟触发 `wb-ticker`，做三件事：到期的 SQL 数据源（`source_state` 用租约保证多实例下只有一个在跑）、到期的推迟与待认领的再次提醒、失败的通知重试。没有常驻工作池。
 
+## 礼物申请
+
+`vip_gift` 的流程由代码处理（`internal/gift`），不进任务类型的 schema；处理人、字段显示和卡片仍由任务类型配置，代码依赖的部分（key、节点 id、字段名、动作）在发布时检查。
+
+```text
+信号任务 vip_moment（RM）──申请礼物──▶ 礼物任务 vip_gift：RM ──提交──▶ COE ──通过──▶ 任务完结 ──▶ VipOps 建单
+AI 创建 / 推送 ───────────────────────────────────▲      └────驳回（写原因）────┘
+```
+
+- **为什么是两个任务**：信号的字段由数据源刷新、可以被数据源关闭，礼物的内容由 RM 填写；一个信号可以申请多次；AI 创建不需要信号。
+- **关联**：两边在 `task.ext` 里互相记录 id，只用于展示和跳转，状态互不影响。RM 自己关闭信号任务；同一个信号同时只能有一个进行中的申请。
+- **提交**（`GiftService.SubmitGift`）：在信号任务上，创建礼物任务并交给 COE 在同一个事务里完成；在礼物任务上是 RM 修改后（重新）提交。提交后不能撤回；不想申请的由 RM 在自己的节点上关闭。
+- **AI 创建**（`by_ai`）：停在 RM，核对后才能提交。
+- **审批**（`GiftService.ReviewGift`）：必须带看到的任务版本；提交过的人不能审批（分配时排除，转交时拒绝，包括 `task.admin`）。
+- **推送**只负责创建：不接受 `close`，重复的 key 不覆盖 RM 填写的内容。
+- **建单**：通过时任务立即完结，同一事务写入 outbox（`gift_job`），与通知共用重试规则（10 次，约 8.5 小时），每次都带同一个幂等键 `wb-gift-<任务 id>`。明确拒绝时不重试；最终失败时通知 RM 与 COE，由 RM 重新申请。只记录是否建单成功，不跟踪发放结果。
+
+VipOps 的接口约定目前是**假设的**，待确认事项在 `internal/gift/vipops.go` 开头。
+
+任务上的按钮由服务端下发（`ActionOption.launch_json`），结构是与前端的约定：
+
+```json
+{ "pluginKey": "gift.application",
+  "input": { "mode": "create", "uid": "10000001", "site_id": "BYBIT", "distribute_logic": "birthday" },
+  "requiresAiTarget": false,
+  "eventPolicies": { "submitted": { "mode": "send", "contextType": "gift_create_context" } } }
+```
+
+`mode`：`create` RM 从信号发起；`review` RM 核对或修改（带全部已填字段，被驳回时有 `reject_note`）；`approve` COE 审批（带全部字段）。新增可以发起礼物的信号类型：在 `internal/gift` 的 `signals` 里加一行字段映射。
+
 ## 数据表
 
 存储为 MySQL 8.0（兼容 TiDB），外部只依赖 xxl-job。表结构见 `deploy/sql/platform.sql`。
@@ -71,10 +101,10 @@ ticker：xxl-job 每分钟触发 `wb-ticker`，做三件事：到期的 SQL 数�
 | 表 | 用途 |
 | --- | --- |
 | `task_type` / `task_type_version` | 任务类型与草稿 / 已发布版本（不可变） |
-| `task` | 任务与流程状态；`track_key` + 唯一索引保证同一 key 只有一个跟踪中的任务；`remind_at` 是待认领的再次提醒时间 |
+| `task` | 任务与流程状态；`track_key` + 唯一索引保证同一 key 只有一个跟踪中的任务；`remind_at` 是待认领的再次提醒时间；`ext`（JSON）放关联任务、提交人、建单结果等不参与查询的信息 |
 | `task_event` | 任务历史 |
 | `task_participant` | 经手人（转走后仍能只读查看） |
-| `outbox` | 待投递的 Lark 通知（`lark_user` 私聊、`lark_chat` 发群） |
+| `outbox` | 待投递的 Lark 通知（`lark_user` 私聊、`lark_chat` 发群）与礼物建单（`gift_job`） |
 | `source_state` | SQL 来源的调度与上一次结果 |
 
 数据源连接与业务关系是服务配置，不入库。
@@ -87,6 +117,7 @@ ticker：xxl-job 每分钟触发 `wb-ticker`，做三件事：到期的 SQL 数�
 | --- | --- |
 | TaskTypeService | CreateTaskType、ListTaskTypes、GetTaskType（含数据源状态）、ListTaskTypeVersions、GetTaskTypeDraft、SaveTaskTypeDraft、DiscardTaskTypeDraft、ValidateTaskTypeDraft、PublishTaskTypeDraft、TrialSql、PreviewCard |
 | TaskService | ListTasks（mine / claimable / involved）、GetTask、ClaimTask、StartProcessing、ActTask、TransferTask、UpdatePriority |
+| GiftService | SubmitGift、ReviewGift |
 | CatalogService | ListDatasources、ListRelations |
 | IngestService | Push |
 
@@ -101,6 +132,7 @@ ticker：xxl-job 每分钟触发 `wb-ticker`，做三件事：到期的 SQL 数�
 | `internal/source` | SQL 来源（只读查询、结果集对比）与推送 |
 | `internal/assign` | 分配器（`Resolver`：relation / pool / claim）、业务关系（`Relations`，本地 mock）、选择策略（`Picker`：random） |
 | `internal/notify` | outbox 投递、Lark（本地 mock，打到日志） |
+| `internal/gift` | 礼物申请：提交、审批、按钮、VipOps 建单 |
 | `internal/registry` | 草稿、校验（含引用检查）、发布、版本 |
 | `internal/ticker` | xxl-job 调度入口 |
 | `internal/bootstrap` | 组装（app/rpc、app/worker、wbctl 与端到端测试共用） |

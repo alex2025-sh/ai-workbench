@@ -15,7 +15,7 @@
 ## 技术栈与约定
 
 - Go 1.24，工具库为 [go-zero](https://github.com/zeromicro/go-zero)。
-- **对外接口只有 gRPC**：协议写在 `app/rpc/workbench.proto`（TaskTypeService、TaskService、CatalogService、IngestService），由 `goctl rpc protoc -m` 生成 zrpc 服务。
+- **对外接口只有 gRPC**：协议写在 `app/rpc/workbench.proto`（TaskTypeService、TaskService、GiftService、CatalogService、IngestService），由 `goctl rpc protoc -m` 生成 zrpc 服务。
   - 前端经公司 gateway 访问，路径约定 `/byai_platform/api/v1/<资源>/<动作>`，一律 POST，写在每个方法的行尾注释里。
   - 调用者身份由 gateway 写入 gRPC metadata（key 见 `app/rpc/internal/identity`），请求消息里不放 actor 字段。
   - 业务 JSON 字段用 `bytes`（UTF-8 JSON）承载，不用 `google.protobuf.Struct`，避免数字变 double 丢精度。
@@ -37,7 +37,7 @@ app/worker/        时钟进程：ticker（本地定时器或 xxl-job），执�
 cmd/wbctl/         命令行：validate / json / publish 任务类型
 cmd/devgw/         仅本地开发：HTTP POST + JSON → gRPC，X-Dev-User 写入 metadata；GET /dev/users 列出 mock 身份
 web/               前端（React + Vite + TypeScript + Ant Design），运行方式见 web/README.md
-examples/          任务类型示例（VIP 工单按时间窗口拆成三个），测试保证它们始终能通过校验
+examples/          任务类型示例（VIP 工单按时间窗口拆成三个；礼物时机信号 → 礼物申请），测试保证它们始终能通过校验
 deploy/sql/        表结构（goctl model 的输入）
 deploy/mock/       本地 mock：业务方的 appeal 表、VIP → RM 关系、接口级权限（不进 goctl）
 internal/model/    goctl 生成的数据访问层
@@ -45,7 +45,8 @@ internal/tasktype/ 任务类型的 Go 模型、校验、字段占位模板、卡
 internal/task/     任务状态与优先级、Apply 状态机、存储（事务、历史、经手人、outbox）、查询与权限
 internal/source/   SQL 来源（只读查询、结果集对比）与推送
 internal/assign/   分配器（relation + 兜底人 / pool 随机 / claim 群认领）、业务关系、选择策略
-internal/notify/   outbox 投递与 Lark（本地 mock）
+internal/notify/   outbox 投递与 Lark（本地 mock）；后台任务（建单）共用同一套重试
+internal/gift/     礼物申请：提交、审批、按钮、VipOps 建单与 mock
 internal/registry/ 草稿、校验（含数据源 / 关系引用）、发布、版本
 internal/ticker/   xxl-job 调度入口（wb-ticker）
 internal/bootstrap/ 组装（app/rpc、app/worker、wbctl 与端到端测试共用；testenv.go 是测试环境）
@@ -57,9 +58,10 @@ internal/pkg/      cursor（分页游标）、yamljson（YAML 1.2 转 JSON）、
 
 - **任务状态取值对齐 Morning Brief**：`TaskStatusUnassigned=-1`、`Pending=0`、`Processing=1`、`Snoozed=2`、`Solved=3`，`>= Solved` 即终态。命名一律用 task。
 - **优先级** `TaskPriorityP0..P3`（0 最紧急），新任务取任务类型的 `priority`。
-- **流程只有线性的人工节点链**：start → 节点 → end；`escalate` 进入下一个节点，`close` / `no_response` 结束。不加条件、定时、并行、环等节点，时间类规则写成数据源 SQL 的时间窗口。
+- **流程只有线性的人工节点链**：start → 节点 → end；`escalate` 进入下一个节点，`close` / `no_response` 结束（礼物申请例外，见下）。不加条件、定时、并行、环等节点，时间类规则写成数据源 SQL 的时间窗口。
 - **分配只有三种**：`relation`（业务关系查人，查不到交给兜底人）、`pool`（一批人中随机）、`claim`（通知到 Lark 群，任何人认领，先到先得；可配置无人认领时再提醒一次群）。新方式实现 `assign.Resolver` 并注册，不加团队与成员管理。
 - **单人决策**：每个节点只由一个人决策；待认领的任务先认领再处理。升级换节点，转交（`transfer`，必须写原因）在同一节点内换人或放回待认领。
+- **礼物申请**（`vip_gift`）是唯一由代码处理流程的任务类型：RM 提交 → COE 审批 → 自动在 VipOps 建单，全部定制逻辑（流程、按钮、校验、建单）在 `internal/gift`，不进任务类型的 schema。申请就是任务本身：内容在 `task.fields`，提交人、关联任务、建单结果在 `task.ext`，没有业务表。信号任务与礼物任务只互相记录 id，状态互不影响。出现第二种审批时再考虑抽象。
 - **节点 id 不让业务填**：前端自动生成且不展示；任务行记录节点 id，所以发布后不改 id。
 - **任务行是流程状态的唯一事实来源**：状态转移只经 `task.Apply`（纯函数：不读时钟、不做 IO，所需的角色与下一个节点的处理人由调用方事先求好），在 `task.Store.Do` 锁任务行的短事务中写回；连接使用 READ-COMMITTED。
 - **先提交、后触达**：通知与状态转移在同一事务写入 outbox，提交后投递，失败由 ticker 退避重试；所有外部动作带幂等键。
@@ -92,4 +94,4 @@ cd web && npm run dev  # 前端（127.0.0.1:5173，代理到 devgw）
 ## 当前进度
 
 - 已完成：任务类型契约与校验；三种分配器；状态机与任务中心（认领、开始处理、已处理、无需处理、推迟、升级、转交、待认领再次提醒、优先级）；SQL 来源与推送；outbox 与 Lark 通知（私聊与发群，mock）；ticker；gRPC 接口；wbctl、devgw；前端（任务工作台三个 Tab、任务详情、四步配置与节点链画布、任务类型只读详情）。VIP 三个任务类型（relation + 兜底人、pool 随机、claim 群认领）端到端测试通过。
-- 未完成：Lark 真实接入（卡片回调与卡片更新放二期）、Kafka 消费、关系服务与 BSP 的真实接入、审批平台。
+- 未完成：VipOps 建单的真实对接（接口约定是假设的，见 `internal/gift/vipops.go`）、Lark 真实接入（卡片回调与卡片更新放二期）、Kafka 消费、关系服务与 BSP 的真实接入、审批平台。

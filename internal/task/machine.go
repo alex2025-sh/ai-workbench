@@ -30,22 +30,40 @@ const (
 	EvRemind   EventKind = "reminded"    // 待认领超过 remind_after，再提醒一次群
 	EvGone     EventKind = "gone"        // 数据源里的 key 消失
 	EvPriority EventKind = "priority"    // 调整优先级
+	EvStep     EventKind = "step"        // 由业务代码决定的转移（internal/gift），内容见 Step；历史里记 Step.Name
 )
 
 // Event 是一次状态转移的输入。需要 IO 的部分（下一个节点的处理人）由调用方事先求好放进来，
 // Apply 本身不读时钟、不做 IO，可以用表驱动测试覆盖全部组合。
 type Event struct {
-	Kind       EventKind
-	Actor      string // 操作人；系统事件为空
-	Now        time.Time
-	Action     string        // EvAct：节点动作
-	Snooze     time.Duration // EvAct snooze：推迟时长，必须是节点配置的选项之一
-	Note       string
-	Target     assign.Target // EvCreate、EvAct escalate：进入节点时分配给谁（认领节点为空）
-	Assignee   string        // EvTransfer：新处理人；为空表示放回待认领（只限认领节点）
-	Priority   TaskPriority  // EvPriority
-	Admin      bool          // 操作人有 task.admin 权限
-	ExpectNode string        // 非空时要求任务仍在该节点（escalate 的处理人是按这个节点的下一个求出来的）
+	Kind          EventKind
+	Actor         string // 操作人；系统事件为空
+	Now           time.Time
+	Action        string        // EvAct：节点动作
+	Snooze        time.Duration // EvAct snooze：推迟时长，必须是节点配置的选项之一
+	Note          string
+	Target        assign.Target // EvCreate、EvAct escalate：进入节点时分配给谁（认领节点为空）
+	Assignee      string        // EvTransfer：新处理人；为空表示放回待认领（只限认领节点）
+	Priority      TaskPriority  // EvPriority
+	Admin         bool          // 操作人有 task.admin 权限
+	Step          *Step         // EvStep
+	ExpectVersion int64         // 非零时要求任务版本没变：操作人看到的内容就是现在的内容
+
+	ExpectNode string // 非空时要求任务仍在该节点（escalate 的处理人是按这个节点的下一个求出来的）
+}
+
+// Step 是由业务代码决定的一次转移，用于节点动作表达不了的流程（目前只有礼物申请的提交、审批与建单结果）。
+type Step struct {
+	Name   string // 写进历史，如 submit
+	System bool   // 系统触发：不要求操作人是当前处理人，任务完结后也可以执行
+	// Edit 在锁住的任务上做最后检查并修改 Fields / Ext，返回错误时整次转移取消。
+	Edit      func(*Task) error
+	ToNode    string // 非空：进入这个节点，分配给 Event.Target
+	Finish    Resolution
+	Detail    map[string]any
+	Notify    []Notify
+	CardExtra []tasktype.KV // 附加在通知卡片上，如驳回原因
+	Job       string        // 非空：提交后在后台执行的外部建单（outbox 的 kind）
 }
 
 // Notify 是一次要发的通知（写入 outbox，提交后投递）。
@@ -60,6 +78,9 @@ type Result struct {
 	Notify      []Notify
 	Participant string // 成为经手人的用户（转走后仍能只读查看）
 	Detail      map[string]any
+	Name        string // 历史里的 kind，空表示用事件类型
+	CardExtra   []tasktype.KV
+	Job         string
 }
 
 // Apply 计算一次状态转移。def 是任务固定的任务类型版本。
@@ -75,7 +96,10 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 	if ev.ExpectNode != "" && ev.ExpectNode != cur.NodeID {
 		return Result{}, ErrStale
 	}
-	if cur.Status.IsTerminal() && ev.Kind != EvGone {
+	if ev.ExpectVersion != 0 && ev.ExpectVersion != cur.Version {
+		return Result{}, ErrStale
+	}
+	if cur.Status.IsTerminal() && ev.Kind != EvGone && !(ev.Kind == EvStep && ev.Step.System) {
 		return Result{}, fmt.Errorf("%w: task is closed", ErrState)
 	}
 	res := Result{Detail: map[string]any{}}
@@ -116,6 +140,9 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 			r := ResolutionHandled
 			if ev.Action == tasktype.ActionNoResponse {
 				r = ResolutionNoResponse
+			}
+			if tasktype.IsGift(def.Key) {
+				r = ResolutionClosed // 不申请了，不是「已处理」
 			}
 			closeTask(&cur, r, ev.Now)
 		case tasktype.ActionSnooze:
@@ -173,6 +200,9 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 		if ev.Assignee == "" && !node.Claim() {
 			return Result{}, fmt.Errorf("%w: only a claim node can be put back for claiming", ErrState)
 		}
+		if _, i, _ := def.Node(node.ID); i > 0 && cur.Ext.Submitted(ev.Assignee) {
+			return Result{}, fmt.Errorf("%w: 提交过这个申请的人不能审批", ErrForbidden)
+		}
 		res.Detail["from"], res.Detail["to"], res.Detail["note"] = cur.AssigneeID, ev.Assignee, ev.Note
 		if cur.AssigneeID != "" {
 			res.Participant = cur.AssigneeID
@@ -186,6 +216,11 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 			if node.Lark {
 				res.Notify = append(res.Notify, Notify{User: ev.Assignee})
 			}
+		}
+
+	case EvStep:
+		if err := step(def, &cur, ev, &res); err != nil {
+			return Result{}, err
 		}
 
 	case EvPriority:
@@ -206,6 +241,39 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 	return res, nil
 }
 
+func step(def *tasktype.TaskType, cur *Task, ev Event, res *Result) error {
+	st := ev.Step
+	if !st.System {
+		if cur.AssigneeID == "" || cur.AssigneeID != ev.Actor {
+			return ErrForbidden
+		}
+		res.Participant = ev.Actor
+	}
+	cur.Ext = cur.Ext.clone()
+	if st.Edit != nil {
+		if err := st.Edit(cur); err != nil {
+			return err
+		}
+	}
+	for k, v := range st.Detail {
+		res.Detail[k] = v
+	}
+	switch {
+	case st.ToNode != "":
+		n, _, ok := def.Node(st.ToNode)
+		if !ok || ev.Target.Assignee == "" {
+			return fmt.Errorf("%w: nobody to assign to at %s", ErrState, st.ToNode)
+		}
+		res.Notify = enter(cur, n, ev.Target, ev.Now, res.Detail)
+		res.Detail["to_node"] = n.ID
+	case st.Finish != "":
+		closeTask(cur, st.Finish, ev.Now)
+	}
+	res.Notify = append(res.Notify, st.Notify...)
+	res.Name, res.CardExtra, res.Job = st.Name, st.CardExtra, st.Job
+	return nil
+}
+
 func create(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 	if t == nil || len(def.Nodes) == 0 {
 		return Result{}, fmt.Errorf("task: create needs a task and at least one node")
@@ -218,6 +286,14 @@ func create(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 	cur.Priority = TaskPriority(def.PriorityValue())
 	res := Result{Detail: map[string]any{}}
 	res.Notify = enter(&cur, def.Nodes[0], ev.Target, ev.Now, res.Detail)
+	if cur.Ext.OriginID != 0 {
+		res.Detail["origin_id"] = cur.Ext.OriginID
+	}
+	if cur.Ext.ByAI {
+		res.Detail["by_ai"] = true
+	} else if ev.Actor != "" && ev.Actor == cur.AssigneeID {
+		res.Notify = nil // 自己刚发起的，不用再通知自己
+	}
 	cur.Version = 1
 	res.Task = cur
 	return res, nil

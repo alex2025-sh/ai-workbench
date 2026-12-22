@@ -40,7 +40,7 @@ type (
 	Outbox struct {
 		Id        uint64    `db:"id"`
 		TaskId    uint64    `db:"task_id"`
-		Kind      string    `db:"kind"`    // lark_user
+		Kind      string    `db:"kind"`    // lark_user / lark_chat / gift_job
 		Target    string    `db:"target"`  // 接收人（用户 id）
 		Payload   string    `db:"payload"` // 渲染好的卡片
 		IdemKey   string    `db:"idem_key"`

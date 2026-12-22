@@ -1,0 +1,40 @@
+# VIP 礼物申请：RM 提交 → COE 审批，通过后任务完结并自动在 VipOps 建单。
+# 提交、审批与按钮由代码处理（internal/gift），这里只配置字段、卡片和处理人；key、两个节点的 id 和字段名不能改。
+# RM 通常从信号任务（vip_moment）发起；AI 创建或经 IngestService.Push 推送的停在 RM，核对后再提交。
+key: vip_gift
+namespace: cs_vip
+name: VIP 礼物申请
+description: RM 为 VIP 客户申请礼物，由 COE 审批。
+priority: P1
+
+source: { kind: api }   # 只用来创建，不接受 close
+
+fields:
+  - { name: uid, label: 用户 UID }
+  - name: distribute_logic
+    label: 发放逻辑
+    type: enum
+    options:
+      - { value: birthday, label: Birthday Gift }
+      - { value: upgrade, label: Upgrade Gift }
+      - { value: welcome, label: Welcome Gift }
+  - { name: site_id, label: 站点 }
+  - { name: gift_set, label: 礼物套组 }
+  - { name: distribution_date, label: 计划发放时间, type: datetime }
+  - { name: remark, label: 申请原因 }
+
+card:
+  title: "礼物申请：{uid} · {distribute_logic}"
+  fields: [gift_set, distribution_date, remark]
+
+nodes:
+  - id: rm
+    name: RM 申请
+    assignee: { kind: relation, relation: vip_rm, field: uid, fallback: lead@example.com }
+    actions: [close, transfer]   # close：不申请了；提交给 COE 后不能关闭
+    lark: true
+  - id: coe
+    name: COE 审批
+    assignee: { kind: pool, users: [coe.frank@example.com, coe.grace@example.com], strategy: random }
+    actions: [transfer]
+    lark: true

@@ -17,7 +17,7 @@ func TestTaskTypeLifecycle(t *testing.T) {
 	dev, ops := rpctest.As("dev@example.com"), rpctest.As("ops@example.com")
 
 	list, err := NewListTaskTypesLogic(dev, env.Svc).ListTaskTypes(&pb.ListTaskTypesReq{Namespace: "cs_vip"})
-	if err != nil || len(list.Items) != 3 || list.Items[0].SourceKind != "sql" {
+	if err != nil || len(list.Items) != 5 || list.Items[0].SourceKind != "sql" {
 		t.Fatalf("list = %+v %v", list, err)
 	}
 	got, err := NewGetTaskTypeLogic(dev, env.Svc).GetTaskType(&pb.GetTaskTypeReq{Key: "vip_appeal_7d"})

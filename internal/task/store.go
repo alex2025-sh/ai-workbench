@@ -66,83 +66,164 @@ type CreateCmd struct {
 	Fields   json.RawMessage
 	SourceAt int64
 	Target   assign.Target // 第一个节点的处理人，调用方在事务外求好
+	Actor    string        // 从另一个任务发起时的操作人；数据源创建时为空
+	Ext      Ext
 }
 
 // Create 创建任务。同一任务类型同一 key 已有跟踪中的任务时返回 created=false。
 func (s *Store) Create(ctx context.Context, cmd CreateCmd) (*Task, bool, error) {
-	def, err := s.Defs.Load(ctx, cmd.TaskType, cmd.Version)
-	if err != nil {
-		return nil, false, err
-	}
-	res, err := Apply(def, &Task{TaskType: cmd.TaskType, TypeVersion: cmd.Version, BizKey: cmd.Key, Fields: cmd.Fields, SourceAt: cmd.SourceAt},
-		Event{Kind: EvCreate, Now: s.Now(), Target: cmd.Target})
-	if err != nil {
-		return nil, false, err
-	}
-	t := res.Task
-	var kick []uint64
-	err = s.conn.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
-		row := toRow(t)
-		r, err := s.tasks.WithSession(session).Insert(ctx, row)
-		if err != nil {
-			return err
-		}
-		id, err := r.LastInsertId()
-		if err != nil {
-			return err
-		}
-		t.ID = id
-		kick, err = s.record(ctx, session, def, nil, t, EvCreate, "", res)
+	var t *Task
+	err := s.transact(ctx, func(x *tx) (err error) {
+		t, err = x.create(ctx, cmd)
 		return err
 	})
-	if err != nil {
-		if isDuplicate(err) {
-			return nil, false, nil
-		}
-		return nil, false, err
+	if isDuplicate(err) {
+		return nil, false, nil
 	}
-	s.Notify.Kick(kick)
-	return &t, true, nil
+	return t, err == nil, err
 }
 
 // Do 对任务应用一次事件：锁任务行 → Apply → 写回，提交后投递通知。
 func (s *Store) Do(ctx context.Context, id int64, ev Event) (*Task, error) {
-	if ev.Now.IsZero() {
-		ev.Now = s.Now()
-	}
-	var out Task
-	var kick []uint64
-	err := s.conn.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
-		row, err := s.tasks.WithSession(session).FindOneForUpdate(ctx, uint64(id))
-		if errors.Is(err, model.ErrNotFound) {
-			return fmt.Errorf("%w: %d", ErrNotFound, id)
-		}
-		if err != nil {
-			return err
-		}
-		cur := fromRow(row)
-		def, err := s.Defs.Load(ctx, cur.TaskType, cur.TypeVersion)
-		if err != nil {
-			return err
-		}
-		res, err := Apply(def, &cur, ev)
-		if err != nil {
-			return err
-		}
-		next := toRow(res.Task)
-		next.Id = row.Id
-		if err := s.tasks.WithSession(session).Update(ctx, next); err != nil {
-			return err
-		}
-		out = res.Task
-		kick, err = s.record(ctx, session, def, &cur, res.Task, ev.Kind, ev.Actor, res)
+	var t *Task
+	err := s.transact(ctx, func(x *tx) (err error) {
+		t, err = x.do(ctx, id, ev)
 		return err
 	})
+	return t, err
+}
+
+// CreateFrom 从任务 id 发起一个任务 cmd，两边在 ext 里互相记录；then 非空时创建后立即应用。全部在一个事务里。
+// 同一个任务只允许有一个进行中的同类任务：来源任务的行锁保证连点和并发只成功一次。
+func (s *Store) CreateFrom(ctx context.Context, id int64, ev Event, cmd CreateCmd, then *Event) (*Task, error) {
+	var out *Task
+	err := s.transact(ctx, func(x *tx) error {
+		origin, err := x.lock(ctx, id)
+		if err != nil {
+			return err
+		}
+		if open, err := s.openLinked(ctx, s.tasks.WithSession(x.session), origin, cmd.TaskType); err != nil {
+			return err
+		} else if open != nil {
+			return fmt.Errorf("%w: 已有进行中的申请，处理完才能再次发起", ErrState)
+		}
+		cmd.Key = fmt.Sprintf("T%d-%d", id, len(origin.Ext.LinkedIDs)+1)
+		cmd.Ext.OriginID = id
+		if out, err = x.create(ctx, cmd); err != nil {
+			return err
+		}
+		ev.Step.Edit = func(t *Task) error { t.Ext.LinkedIDs = append(t.Ext.LinkedIDs, out.ID); return nil }
+		ev.Step.Detail = map[string]any{"task_id": out.ID}
+		if _, err = x.do(ctx, id, ev); err != nil || then == nil {
+			return err
+		}
+		out, err = x.do(ctx, out.ID, *then)
+		return err
+	})
+	return out, err
+}
+
+// OpenLinked 返回从 t 发起的、还没结束的某类任务；没有时为 nil。
+func (s *Store) OpenLinked(ctx context.Context, t *Task, taskType string) (*Task, error) {
+	return s.openLinked(ctx, s.tasks, t, taskType)
+}
+
+func (s *Store) openLinked(ctx context.Context, m model.TaskModel, t *Task, taskType string) (*Task, error) {
+	for _, id := range t.Ext.LinkedIDs {
+		row, err := m.FindOne(ctx, uint64(id))
+		if err != nil {
+			return nil, err
+		}
+		if l := fromRow(row); l.TaskType == taskType && !l.Status.IsTerminal() {
+			return &l, nil
+		}
+	}
+	return nil, nil
+}
+
+// tx 是一个事务里的写操作，记下提交后要投递的 outbox id。
+type tx struct {
+	s       *Store
+	session sqlx.Session
+	kick    []uint64
+}
+
+func (s *Store) transact(ctx context.Context, fn func(*tx) error) error {
+	var kick []uint64
+	err := s.conn.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
+		x := &tx{s: s, session: session}
+		if err := fn(x); err != nil {
+			return err
+		}
+		kick = x.kick
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	s.Notify.Kick(kick)
+	return nil
+}
+
+func (x *tx) lock(ctx context.Context, id int64) (*Task, error) {
+	row, err := x.s.tasks.WithSession(x.session).FindOneForUpdate(ctx, uint64(id))
+	if errors.Is(err, model.ErrNotFound) {
+		return nil, fmt.Errorf("%w: %d", ErrNotFound, id)
+	}
 	if err != nil {
 		return nil, err
 	}
-	s.Notify.Kick(kick)
-	return &out, nil
+	t := fromRow(row)
+	return &t, nil
+}
+
+func (x *tx) create(ctx context.Context, cmd CreateCmd) (*Task, error) {
+	s := x.s
+	def, err := s.Defs.Load(ctx, cmd.TaskType, cmd.Version)
+	if err != nil {
+		return nil, err
+	}
+	res, err := Apply(def, &Task{TaskType: cmd.TaskType, TypeVersion: cmd.Version, BizKey: cmd.Key, Fields: cmd.Fields, SourceAt: cmd.SourceAt, Ext: cmd.Ext},
+		Event{Kind: EvCreate, Actor: cmd.Actor, Now: s.Now(), Target: cmd.Target})
+	if err != nil {
+		return nil, err
+	}
+	t := res.Task
+	r, err := s.tasks.WithSession(x.session).Insert(ctx, toRow(t))
+	if err != nil {
+		return nil, err
+	}
+	if t.ID, err = r.LastInsertId(); err != nil {
+		return nil, err
+	}
+	kick, err := s.record(ctx, x.session, def, nil, t, EvCreate, cmd.Actor, res)
+	x.kick = append(x.kick, kick...)
+	return &t, err
+}
+
+func (x *tx) do(ctx context.Context, id int64, ev Event) (*Task, error) {
+	s := x.s
+	if ev.Now.IsZero() {
+		ev.Now = s.Now()
+	}
+	cur, err := x.lock(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	def, err := s.Defs.Load(ctx, cur.TaskType, cur.TypeVersion)
+	if err != nil {
+		return nil, err
+	}
+	res, err := Apply(def, cur, ev)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.tasks.WithSession(x.session).Update(ctx, toRow(res.Task)); err != nil {
+		return nil, err
+	}
+	kick, err := s.record(ctx, x.session, def, cur, res.Task, ev.Kind, ev.Actor, res)
+	x.kick = append(x.kick, kick...)
+	return &res.Task, err
 }
 
 // record 在事务内写历史、经手人与 outbox，返回需要立即投递的 outbox id。
@@ -160,8 +241,11 @@ func (s *Store) record(ctx context.Context, session sqlx.Session, def *tasktype.
 	if kind == EvAct {
 		ev.Kind = fmt.Sprint(res.Detail["action"])
 	}
+	if res.Name != "" {
+		ev.Kind = res.Name
+	}
 	if from != nil && from.NodeID != to.NodeID {
-		ev.NodeId = from.NodeID // escalate：记在离开的节点上
+		ev.NodeId = from.NodeID // 记在离开的节点上
 	}
 	if _, err := s.events.WithSession(session).Insert(ctx, ev); err != nil {
 		return nil, err
@@ -174,27 +258,38 @@ func (s *Store) record(ctx context.Context, session sqlx.Session, def *tasktype.
 			}
 		}
 	}
-	if len(res.Notify) == 0 {
-		return nil, nil
-	}
-	card := def.RenderCard(to.NodeID, to.BizKey, tasktype.DecodeValues(to.Fields), s.TaskURL(to.ID))
-	payload, _ := json.Marshal(card)
 	ob := s.outbox.WithSession(session)
 	var ids []uint64
+	add := func(kind, target, payload string) error {
+		key := fmt.Sprintf("%d:%d:%s:%s", to.ID, to.Version, kind, target)
+		if err := ob.Add(ctx, &model.Outbox{TaskId: uint64(to.ID), Kind: kind, Target: target, Payload: payload, IdemKey: key, NextAt: s.Now()}); err != nil {
+			return err
+		}
+		o, err := ob.FindOneByIdemKey(ctx, key)
+		if err == nil {
+			ids = append(ids, o.Id)
+		}
+		return err
+	}
+	if res.Job != "" {
+		if err := add(res.Job, "", "{}"); err != nil {
+			return nil, err
+		}
+	}
+	if len(res.Notify) == 0 {
+		return ids, nil
+	}
+	card := def.RenderCard(to.NodeID, to.BizKey, tasktype.DecodeValues(to.Fields), s.TaskURL(to.ID))
+	card.Fields = append(card.Fields, res.CardExtra...)
+	payload, _ := json.Marshal(card)
 	for _, n := range res.Notify {
 		kind, target := notify.KindUser, n.User
 		if n.Chat != "" {
 			kind, target = notify.KindChat, n.Chat
 		}
-		key := fmt.Sprintf("%d:%d:%s:%s", to.ID, to.Version, kind, target)
-		if err := ob.Add(ctx, &model.Outbox{TaskId: uint64(to.ID), Kind: kind, Target: target, Payload: string(payload), IdemKey: key, NextAt: s.Now()}); err != nil {
+		if err := add(kind, target, string(payload)); err != nil {
 			return nil, err
 		}
-		o, err := ob.FindOneByIdemKey(ctx, key)
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, o.Id)
 	}
 	return ids, nil
 }
@@ -245,6 +340,9 @@ func fromRow(r *model.Task) Task {
 		AssigneeID: r.AssigneeId, Resolution: Resolution(r.Resolution),
 		SourceAt: r.SourceAt, Version: r.Version, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
+	if r.Ext.Valid {
+		_ = json.Unmarshal([]byte(r.Ext.String), &t.Ext)
+	}
 	if r.SnoozeUntil.Valid {
 		v := r.SnoozeUntil.Time
 		t.SnoozeUntil = &v
@@ -268,6 +366,9 @@ func toRow(t Task) *model.Task {
 	}
 	if len(t.Fields) == 0 {
 		r.Fields = "{}"
+	}
+	if ext, _ := json.Marshal(t.Ext); string(ext) != "{}" {
+		r.Ext = sql.NullString{String: string(ext), Valid: true}
 	}
 	if t.Tracked {
 		r.TrackKey = sql.NullString{String: t.BizKey, Valid: true}

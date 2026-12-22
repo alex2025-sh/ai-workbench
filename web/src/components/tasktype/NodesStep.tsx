@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import { catalogApi } from '../../api/services';
 import type { ActionKey, Issue, TaskTypeBody, TTAssignee, TTNode } from '../../api/types';
 import { ChainCanvas } from '../ChainCanvas';
-import { actionHelp, actionLabel, allActions, assigneeText, issuesAt, IssueList } from './shared';
+import { allActions, assigneeText, helpOf, isGift, issuesAt, IssueList, labelOf, shownActions } from './shared';
 
 const snoozeChoices = ['30m', '1h', '2h', '4h', '1d', '3d', '7d'];
 const snoozeText = (d: string) => d.replace('m', ' 分钟').replace('h', ' 小时').replace('d', ' 天');
@@ -88,7 +88,7 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
         id: n.id,
         name: n.name,
         assignee: assigneeText(body, n.assignee),
-        actions: n.actions,
+        actions: shownActions(body, i),
         lark: n.lark,
         issue: issuesAt(props.issues, `nodes.${i}`).length > 0,
       }))}
@@ -111,11 +111,11 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
             { title: '处理人', render: (_, n) => assigneeText(body, n.assignee) },
             {
               title: '动作',
-              render: (_, n) => (
+              render: (_, n, i) => (
                 <Space size={[4, 4]} wrap>
-                  {n.actions.map((a) => (
-                    <Tooltip key={a} title={a === 'link' ? n.link?.url : a === 'snooze' ? (n.snooze?.length ? n.snooze : ['1h', '4h', '1d']).map(snoozeText).join('、') : actionHelp[a]}>
-                      <Tag>{a === 'link' ? n.link?.label : actionLabel[a]}</Tag>
+                  {shownActions(body, i).map((a) => (
+                    <Tooltip key={a} title={a === 'link' ? n.link?.url : a === 'snooze' ? (n.snooze?.length ? n.snooze : ['1h', '4h', '1d']).map(snoozeText).join('、') : helpOf(body, a)}>
+                      <Tag>{a === 'link' ? n.link?.label : labelOf(body, a)}</Tag>
                     </Tooltip>
                   ))}
                 </Space>
@@ -135,7 +135,9 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
     <Card size="small" title={`节点（${nodes.length}）`}>
       <IssueList issues={issuesAt(props.issues, 'nodes').filter((i) => !/^nodes\.\d/.test(i.path))} />
       <Typography.Paragraph type="secondary">
-        任务创建时进入第一个节点；「升级」交给下一个节点，「已处理 / 无需处理」结束任务。点击节点在下方编辑，右上角添加节点。
+        {isGift(body)
+          ? 'RM 提交后交给 COE 审批：通过后任务完结并自动建单，驳回退回 RM 修改。点击节点在下方编辑处理人。'
+          : '任务创建时进入第一个节点；「升级」交给下一个节点，「已处理 / 无需处理」结束任务。点击节点在下方编辑，右上角添加节点。'}
       </Typography.Paragraph>
       {canvas}
       {!node ? (
@@ -218,9 +220,9 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
                     const disabled = key === 'escalate' && idx === nodes.length - 1;
                     return (
                       <Checkbox key={key} checked={node.actions.includes(key)} disabled={disabled} onChange={(e) => toggleAction(key, e.target.checked)}>
-                        {actionLabel[key]}
+                        {labelOf(body, key)}
                         <Typography.Text type="secondary" style={{ marginInlineStart: 8, fontSize: 12 }}>
-                          {disabled ? '最后一个节点不能升级' : key === 'escalate' ? `交给「${nodes[idx + 1]?.name}」` : actionHelp[key]}
+                          {disabled ? '最后一个节点不能升级' : key === 'escalate' ? `交给「${nodes[idx + 1]?.name}」` : helpOf(body, key)}
                         </Typography.Text>
                       </Checkbox>
                     );

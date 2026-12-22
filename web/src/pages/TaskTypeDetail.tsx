@@ -11,6 +11,7 @@ import { JsonEditor } from '../components/JsonEditor';
 import { CardStep } from '../components/tasktype/CardStep';
 import { FieldsStep } from '../components/tasktype/FieldsStep';
 import { NodesStep } from '../components/tasktype/NodesStep';
+import { GiftNotice } from '../components/tasktype/shared';
 import { SourceStep } from '../components/tasktype/SourceStep';
 import { fmtTime } from '../format';
 
@@ -77,6 +78,7 @@ export default function TaskTypeDetail() {
             label: '定义',
             children: (
               <Space direction="vertical" size={16} style={{ width: '100%' }}>
+                <GiftNotice body={body} />
                 <SourceStep body={body} issues={[]} sourceState={tt.source_state} />
                 <FieldsStep body={body} issues={[]} />
                 <NodesStep body={body} issues={[]} />
