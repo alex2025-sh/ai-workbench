@@ -6,7 +6,7 @@ import { ApiError, decodeJson } from '../../api/client';
 import { catalogApi, taskTypeApi } from '../../api/services';
 import type { Issue, SourceState, TaskTypeBody, TTField } from '../../api/types';
 import { cronText, fmtTime } from '../../format';
-import { issuesAt, IssueList } from './shared';
+import { isGift, issuesAt, IssueList } from './shared';
 
 export interface Trial {
   columns: string[];
@@ -206,8 +206,17 @@ export function SourceStep(props: {
           ) : (
             <>
               <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                业务方按平台协议推送（需要研发接入）。<Typography.Text code>op: upsert</Typography.Text> 表示 key 在待办里（没有任务就创建，有就刷新字段），
-                <Typography.Text code>op: close</Typography.Text> 表示不在（自动关闭任务）；比已应用的消息旧（occurred_at 更小）的消息会被忽略。
+                {isGift(body) ? (
+                  <>
+                    AI 或业务系统推送 <Typography.Text code>op: upsert</Typography.Text> 创建一个待提交的申请，由 RM 核对后提交；同一个 key 重复推送会被忽略，不覆盖 RM 填写的内容。不接受{' '}
+                    <Typography.Text code>op: close</Typography.Text>，只能由 COE 通过或 RM 关闭来结束。
+                  </>
+                ) : (
+                  <>
+                    业务方按平台协议推送（需要研发接入）。<Typography.Text code>op: upsert</Typography.Text> 表示 key 在待办里（没有任务就创建，有就刷新字段），
+                    <Typography.Text code>op: close</Typography.Text> 表示不在（自动关闭任务）；比已应用的消息旧（occurred_at 更小）的消息会被忽略。
+                  </>
+                )}
                 {src.kind === 'kafka' ? ' Kafka 消息发到平台固定的 topic wb.task.events，消息体如下。' : ' API 为 IngestService.Push（gateway 路径 /byai_platform/api/v1/ingest/push，fields 放在 fields_json 中），字段如下。'}
               </Typography.Paragraph>
               <pre style={{ ...mono, background: '#fafafa', padding: 12, borderRadius: 6, margin: 0 }}>

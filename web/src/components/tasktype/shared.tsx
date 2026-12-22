@@ -54,6 +54,39 @@ export const actionHelp: Record<ActionKey, string> = {
   escalate: '交给下一个节点处理',
   transfer: '留在当前节点，交给另一个人（认领节点还可以放回待认领）',
 };
+/** 礼物申请的流程由代码处理（后端 internal/gift），配置页只调整显示，不增加配置项。 */
+export const isGift = (body: TaskTypeBody) => body.key === 'vip_gift';
+
+/** 节点上实际可用的动作：礼物申请要加上由代码处理的提交与审批，与任务详情的流程图一致。 */
+export function shownActions(body: TaskTypeBody, i: number): string[] {
+  const configured = body.nodes[i].actions;
+  if (!isGift(body)) return configured;
+  return [...(i === 0 ? ['submit'] : ['approve', 'reject']), ...configured];
+}
+
+const giftLabel: Record<string, string> = { submit: '提交', approve: '通过', reject: '驳回', close: '关闭' };
+const giftHelp: Record<string, string> = {
+  submit: '由代码处理：交给 COE 审批',
+  approve: '由代码处理：任务完结，并自动在 VipOps 建单',
+  reject: '由代码处理：退回 RM 修改',
+  close: '不再申请，任务结束；提交给 COE 后不能关闭',
+};
+export const labelOf = (body: TaskTypeBody, a: string) => (isGift(body) && giftLabel[a]) || actionLabel[a as ActionKey];
+export const helpOf = (body: TaskTypeBody, a: string) => (isGift(body) && giftHelp[a]) || actionHelp[a as ActionKey];
+
+export function GiftNotice({ body }: { body: TaskTypeBody }) {
+  if (!isGift(body)) return null;
+  return (
+    <Alert
+      type="info"
+      showIcon
+      style={{ marginBottom: 16 }}
+      message="提交、审批和 VipOps 建单由代码处理，这里只能改处理人、字段的显示和卡片"
+      description="节点、字段名和可用动作是固定的，改动后不能发布。"
+    />
+  );
+}
+
 export const allActions: ActionKey[] = ['close', 'no_response', 'snooze', 'link', 'escalate', 'transfer'];
 
 /** 一行样例数据：优先用试跑 SQL 的第一行，否则按字段类型生成。 */
