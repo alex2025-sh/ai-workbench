@@ -18,7 +18,9 @@ type (
 	ActionOption      = pb.ActionOption
 	Card              = pb.Card
 	HistoryItem       = pb.HistoryItem
+	JobResult         = pb.JobResult
 	KV                = pb.KV
+	LinkedTask        = pb.LinkedTask
 	ListTasksReq      = pb.ListTasksReq
 	ListTasksResp     = pb.ListTasksResp
 	NodeView          = pb.NodeView

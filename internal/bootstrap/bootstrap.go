@@ -11,6 +11,7 @@ import (
 
 	"github.com/alex2025-sh/ai-workbench/internal/assign"
 	"github.com/alex2025-sh/ai-workbench/internal/directory"
+	"github.com/alex2025-sh/ai-workbench/internal/gift"
 	"github.com/alex2025-sh/ai-workbench/internal/model"
 	"github.com/alex2025-sh/ai-workbench/internal/notify"
 	"github.com/alex2025-sh/ai-workbench/internal/registry"
@@ -26,6 +27,7 @@ type Config struct {
 	Datasources     map[string]string `json:",optional"`
 	RelationsFile   string            `json:",optional"` // 本地业务关系表（如 deploy/mock/vip_rm.yaml）
 	PermissionsFile string            `json:",optional"` // 本地接口级权限（如 deploy/mock/permissions.yaml）
+	VipOps          gift.VipOps       `json:",optional"` // 礼物申请通过后建单
 	WebBase         string            `json:",optional"` // 工作台地址，Lark 卡片的「在工作台处理」按钮指向 WebBase/tasks/:id
 }
 
@@ -54,6 +56,7 @@ type Services struct {
 	Lark        *notify.Mock
 	Notify      *notify.Dispatcher
 	Ticker      *ticker.Ticker
+	Gift        *gift.Service
 }
 
 // Build 组装全部组件。now 为 nil 时使用系统时钟。
@@ -93,6 +96,8 @@ func Build(c Config, now func() time.Time) (*Services, error) {
 	s.Registry = registry.New(conn, refs{s})
 	s.Notify = &notify.Dispatcher{Outbox: model.NewOutboxModel(conn), Sender: s.Lark, Now: now}
 	s.Tasks = task.NewStore(conn, s.Registry, s.Notify, now)
+	s.Gift = &gift.Service{Tasks: s.Tasks, Registry: s.Registry, Assign: s.Assign, VipOps: c.VipOps}
+	s.Notify.Jobs = map[string]notify.Job{gift.JobKind: s.Gift}
 	if c.WebBase != "" {
 		base := strings.TrimSuffix(c.WebBase, "/")
 		s.Tasks.TaskURL = func(id int64) string { return fmt.Sprintf("%s/tasks/%d", base, id) }

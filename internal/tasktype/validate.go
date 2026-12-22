@@ -107,6 +107,9 @@ func Check(t *TaskType) []Issue {
 		}
 	}
 
+	if IsGift(t.Key) {
+		checkGift(t, add)
+	}
 	ids := map[string]bool{}
 	for i, n := range t.Nodes {
 		p := fmt.Sprintf("nodes.%d", i)
@@ -118,7 +121,7 @@ func Check(t *TaskType) []Issue {
 		if n.Has(ActionEscalate) && last {
 			add(p+".actions", "最后一个节点没有下一个节点，不能启用 escalate")
 		}
-		if !n.Has(ActionClose) && !n.Has(ActionNoResponse) && !n.Has(ActionEscalate) {
+		if !IsGift(t.Key) && !n.Has(ActionClose) && !n.Has(ActionNoResponse) && !n.Has(ActionEscalate) {
 			add(p+".actions", "节点至少要有 close、no_response、escalate 之一，否则任务无法离开该节点")
 		}
 		switch {

@@ -134,3 +134,27 @@ func TestRenderCard(t *testing.T) {
 		t.Errorf("link = %+v", c.Link)
 	}
 }
+
+// 代码依赖的配置在发布时检查，避免在配置页改坏。
+func TestValidateGift(t *testing.T) {
+	base := string(load(t, "vip_gift.yaml"))
+	for name, c := range map[string]struct{ from, to, path string }{
+		"extra action":  {`"actions":["close","transfer"]`, `"actions":["close","transfer","snooze"]`, "nodes.0.actions"},
+		"close on coe":  {`"actions":["transfer"]`, `"actions":["transfer","close"]`, "nodes.1.actions"},
+		"renamed node":  {`"id":"coe"`, `"id":"review"`, "nodes"},
+		"renamed field": {`"name":"site_id"`, `"name":"site"`, "fields"},
+		"kafka source":  {`{"kind":"api"}`, `{"kind":"kafka"}`, "source.kind"},
+	} {
+		if !strings.Contains(base, c.from) {
+			t.Fatalf("%s: %s not in %s", name, c.from, base)
+		}
+		_, issues := Validate([]byte(strings.Replace(base, c.from, c.to, 1)))
+		found := false
+		for _, i := range issues {
+			found = found || i.Path == c.path
+		}
+		if !found {
+			t.Errorf("%s: want issue at %s, got %v", name, c.path, issues)
+		}
+	}
+}

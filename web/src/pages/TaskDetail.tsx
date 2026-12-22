@@ -11,6 +11,7 @@ import { ApiError, decodeJson } from '../api/client';
 import { taskApi } from '../api/services';
 import type { HistoryItem, TaskDetail as Detail, TaskPriority } from '../api/types';
 import { ChainCanvas } from '../components/ChainCanvas';
+import { JobCard, LinkedTasks } from '../components/GiftPanels';
 import { TaskActions } from '../components/TaskActions';
 import { TaskCard } from '../components/TaskCard';
 import { fmtTime, historyLabel, priorityColor, priorityLabel, resolutionLabel, taskStatusColor, taskStatusLabel } from '../format';
@@ -18,16 +19,18 @@ import { fmtTime, historyLabel, priorityColor, priorityLabel, resolutionLabel, t
 const priorities: TaskPriority[] = ['TASK_PRIORITY_P0', 'TASK_PRIORITY_P1', 'TASK_PRIORITY_P2', 'TASK_PRIORITY_P3'];
 
 // 进入节点时处理人是怎么选出来的（assign.Target.By）
-const assignedBy: Record<string, string> = { relation: '（业务关系）', fallback: '（业务关系查不到，兜底人）', random: '（随机）' };
+const assignedBy: Record<string, string> = { creator: '（发起人）', submitter: '（上次提交的人）', relation: '（业务关系）', fallback: '（业务关系查不到，兜底人）', random: '（随机）' };
 
-function historyText(h: HistoryItem): string {
+function historyText(h: HistoryItem, gift: boolean): string {
   const d = decodeJson<Record<string, unknown>>(h.detail_json) ?? {};
-  const parts = [historyLabel[h.kind] ?? h.kind];
+  const parts = [gift && h.kind === 'close' ? '关闭' : historyLabel[h.kind] ?? h.kind];
   if (h.kind === 'snooze' && d.snooze_until) parts.push(`至 ${fmtTime(String(d.snooze_until))}`);
   if (h.kind === 'escalate') parts.push(`离开「${h.node_name}」`);
   if (h.kind === 'transferred') parts.push(d.to ? `${d.from || '待认领'} → ${d.to}` : `${d.from}，放回待认领`);
   if (h.kind === 'priority') parts.push(`P${d.from} → P${d.to}`);
-  if (h.kind === 'created') parts.push(`进入「${h.node_name}」`);
+  if (h.kind === 'created') parts.push(`${d.by_ai ? '（AI 创建，待确认）' : ''}进入「${h.node_name}」`);
+  if (h.kind === 'gift_created') parts.push(`#${d.task_id}`);
+  if (h.kind === 'job_done') parts.push(String(d.id));
   if (d.assignee) parts[parts.length - 1] += `，交给 ${d.assignee}${assignedBy[String(d.assigned_by)] ?? ''}`;
   else if (d.assigned_by === 'claim' && h.kind !== 'transferred') parts[parts.length - 1] += '，通知到群等待认领';
   if (d.note) parts[parts.length - 1] += `：${d.note}`;
@@ -110,7 +113,7 @@ export default function TaskDetail() {
                 size="small"
                 column={1}
                 items={[
-                  { key: 's', label: '状态', children: <Tag color={taskStatusColor[t.status]}>{taskStatusLabel[t.status]}</Tag> },
+                  { key: 's', label: '状态', children: <><Tag color={taskStatusColor[t.status]}>{taskStatusLabel[t.status]}</Tag>{t.by_ai && <Tag color="geekblue">AI 创建</Tag>}</> },
                   { key: 'p', label: '优先级', children: <Tag color={priorityColor[t.priority]}>{priorityLabel[t.priority]}</Tag> },
                   { key: 'n', label: '当前节点', children: t.card?.node_name ?? t.node_id },
                   {
@@ -153,13 +156,15 @@ export default function TaskDetail() {
                 </Space>
               )}
             </Card>
+            {d.job && <JobCard job={d.job} onRefresh={load} />}
+            <LinkedTasks items={d.linked} />
             <Card size="small" title="处理历史">
               <Timeline
                 items={d.history.map((h) => ({
-                  color: h.kind === 'gone' || h.kind === 'close' || h.kind === 'no_response' ? 'green' : h.kind === 'escalate' ? 'orange' : 'blue',
+                  color: ['gone', 'close', 'no_response', 'approve', 'job_done'].includes(h.kind) ? 'green' : ['reject', 'job_failed'].includes(h.kind) ? 'red' : h.kind === 'escalate' ? 'orange' : 'blue',
                   children: (
                     <div>
-                      <div>{historyText(h)}</div>
+                      <div>{historyText(h, t.task_type_key === 'vip_gift')}</div>
                       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                         {fmtTime(h.at, 'MM-DD HH:mm')} · {h.actor}
                       </Typography.Text>

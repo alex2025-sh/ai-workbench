@@ -79,7 +79,7 @@ func format(f Field, v any) string {
 	s := fmt.Sprint(v)
 	switch f.Type {
 	case FieldDatetime:
-		if t, ok := asTime(s); ok {
+		if t, ok := ParseTime(s); ok {
 			return t.In(DisplayLoc).Format("2006-01-02 15:04")
 		}
 	case FieldEnum:
@@ -92,8 +92,8 @@ func format(f Field, v any) string {
 	return s
 }
 
-// asTime 识别 Unix 秒、毫秒与 RFC3339 / MySQL datetime 文本。
-func asTime(s string) (time.Time, bool) {
+// ParseTime 识别 Unix 秒、毫秒与 RFC3339 / MySQL datetime 文本。
+func ParseTime(s string) (time.Time, bool) {
 	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
 		switch {
 		case n <= 0:

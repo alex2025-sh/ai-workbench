@@ -1,0 +1,32 @@
+# VIP 礼物时机（信号）：客户快生日、刚升级或新入会时提醒专属 RM。
+# RM 可以关闭、转交，或点「申请礼物」发起 vip_gift（按钮由 internal/gift 提供）。本任务不受审批结果影响，由 RM 自己关闭。
+key: vip_moment
+namespace: cs_vip
+name: VIP 礼物时机
+description: 客户生日、升级或新入会时提醒专属 RM，可直接申请礼物。
+priority: P2
+
+source: { kind: api }
+
+fields:
+  - { name: uid, label: 用户 UID }
+  - { name: site_id, label: 站点 }
+  - name: moment
+    label: 时机
+    type: enum
+    options:
+      - { value: birthday, label: 生日 }
+      - { value: upgrade, label: 升级 }
+      - { value: welcome, label: 新入会 }
+  - { name: moment_at, label: 日期, type: datetime }
+
+card:
+  title: "VIP {uid} {moment}"
+  fields: [moment, moment_at, site_id]
+
+nodes:
+  - id: rm
+    name: RM 跟进
+    assignee: { kind: relation, relation: vip_rm, field: uid, fallback: lead@example.com }
+    actions: [close, no_response, snooze, transfer]
+    lark: true

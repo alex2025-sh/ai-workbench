@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -9,15 +10,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alex2025-sh/ai-workbench/internal/gift"
 	"github.com/alex2025-sh/ai-workbench/internal/pkg/testdb"
 	"github.com/alex2025-sh/ai-workbench/internal/tasktype"
 )
 
-// TestEnv 是端到端测试的环境：临时平台库、mock 业务库、三个 VIP 示例已发布、可拨动的时钟。
+// TestEnv 是端到端测试的环境：临时平台库、mock 业务库、全部示例已发布、可拨动的时钟。
 type TestEnv struct {
 	*Services
 	Platform string // 平台库 DSN
 	Biz      string // 业务库 DSN
+	VipOps   *gift.VipOpsMock
 	clock    struct {
 		sync.Mutex
 		now time.Time
@@ -49,7 +52,11 @@ func NewTestEnv(t *testing.T) *TestEnv {
 	t.Helper()
 	e := &TestEnv{Platform: testdb.New(t, "deploy/sql/*.sql"), Biz: testdb.New(t, "deploy/mock/appeal.sql")}
 	e.clock.now = time.Now().Truncate(time.Second)
+	e.VipOps = &gift.VipOpsMock{}
+	srv := httptest.NewServer(e.VipOps)
+	t.Cleanup(srv.Close)
 	s, err := Build(Config{
+		VipOps:     gift.VipOps{BaseURL: srv.URL},
 		DataSource: e.Platform, Datasources: map[string]string{"appeal_ro": e.Biz},
 		RelationsFile: RepoFile("deploy/mock/vip_rm.yaml"), PermissionsFile: RepoFile("deploy/mock/permissions.yaml"),
 		WebBase: "http://wb.local",

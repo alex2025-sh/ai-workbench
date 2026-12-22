@@ -29,11 +29,20 @@ type Sender interface {
 	Send(ctx context.Context, kind, target string, card tasktype.RenderedCard, idemKey string) error
 }
 
+// Job 是与通知共用投递、退避和放弃规则的后台任务，如礼物申请通过后建单（internal/gift）。
+type Job interface {
+	// Run 执行一次。不可能成功时返回包装了 ErrPermanent 的错误，不再重试。
+	Run(ctx context.Context, taskID int64) error
+	// GiveUp 在不再重试时调用，记下失败原因。
+	GiveUp(ctx context.Context, taskID int64, cause error) error
+}
+
 // Dispatcher 投递 outbox 中的记录。
 type Dispatcher struct {
 	Outbox model.OutboxModel
 	Sender Sender
 	Now    func() time.Time
+	Jobs   map[string]Job // outbox 的 kind → 后台任务
 
 	// Inline 为 true 时 Kick 在调用方的 goroutine 里同步投递（测试用）。
 	Inline bool
@@ -98,22 +107,37 @@ func (d *Dispatcher) Deliver(ctx context.Context, id uint64) error {
 	if err != nil {
 		return err
 	}
+	if job, ok := d.Jobs[o.Kind]; ok {
+		err := job.Run(ctx, int64(o.TaskId))
+		if err == nil {
+			return d.Outbox.Done(ctx, id)
+		}
+		dead := o.Attempts >= maxAttempts || errors.Is(err, ErrPermanent)
+		if dead {
+			// 先记到任务上再放弃这条记录；中途失败时租约到期会再来一次。
+			if gerr := job.GiveUp(ctx, int64(o.TaskId), err); gerr != nil {
+				return errors.Join(err, gerr)
+			}
+		}
+		return d.failed(ctx, o, err, dead)
+	}
 	var card tasktype.RenderedCard
 	if err := json.Unmarshal([]byte(o.Payload), &card); err != nil {
 		return d.Outbox.Failed(ctx, id, "bad payload: "+err.Error(), now, true)
 	}
 	if err := d.Sender.Send(ctx, o.Kind, o.Target, card, o.IdemKey); err != nil {
-		dead := o.Attempts >= maxAttempts || errors.Is(err, ErrPermanent)
-		backoff := time.Minute << min(o.Attempts-1, 9)
-		if backoff > 6*time.Hour {
-			backoff = 6 * time.Hour
-		}
-		if ferr := d.Outbox.Failed(ctx, id, err.Error(), now.Add(backoff), dead); ferr != nil {
-			return ferr
-		}
-		return err
+		return d.failed(ctx, o, err, o.Attempts >= maxAttempts || errors.Is(err, ErrPermanent))
 	}
 	return d.Outbox.Done(ctx, id)
+}
+
+// failed 记录一次失败并安排下次重试，返回原来的错误。
+func (d *Dispatcher) failed(ctx context.Context, o *model.Outbox, err error, dead bool) error {
+	backoff := min(time.Minute<<min(o.Attempts-1, 9), 6*time.Hour)
+	if ferr := d.Outbox.Failed(ctx, o.Id, err.Error(), d.Now().Add(backoff), dead); ferr != nil {
+		return ferr
+	}
+	return err
 }
 
 // ErrPermanent 表示重试也不会成功（如接收人不存在），直接放弃。

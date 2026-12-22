@@ -29,6 +29,12 @@ export const taskApi = {
   priority: (id: string, priority: TaskPriority) => call<TaskSummary>('task/priority', { id, priority }),
 };
 
+export const giftApi = {
+  /** 在信号任务上创建并提交；在礼物任务上修改后（重新）提交。 */
+  submit: (req: { task_id: string; fields_json: string; expect_version: string }) => call<TaskSummary>('gift/submit', req),
+  review: (req: { task_id: string; approve: boolean; note: string; expect_version: string }) => call<TaskSummary>('gift/review', req),
+};
+
 export const taskTypeApi = {
   list: (req: { namespace?: string; keyword?: string } = {}) => call<{ items: TaskTypeSummary[] }>('task_type/list', req),
   get: (key: string, version = 0) => call<GetTaskTypeResp>('task_type/get', { key, version }),

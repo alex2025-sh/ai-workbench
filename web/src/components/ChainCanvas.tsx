@@ -1,5 +1,6 @@
 // 节点链画布：start → 人工节点 → end，从左到右。连线不能手画，由节点启用的动作生成：
 // escalate 连到下一个节点（上方），close / no_response 连到 end（下方汇成一条线）。
+// 礼物申请由代码处理流程，任务详情里另有 submit（到下一个节点）、approve（到 end）、reject（退回第一个节点）。
 // 配置页用它选择节点、添加节点；任务详情用它显示当前节点与走过的节点。
 import { PlusOutlined } from '@ant-design/icons';
 import { Handle, MarkerType, Position, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react';
@@ -22,7 +23,9 @@ const H = 96;
 const GAP = 70;
 const TERMINAL = 64;
 
-const actionText: Record<string, string> = { close: '已处理', no_response: '无需处理', snooze: '推迟', link: '链接', escalate: '升级', transfer: '转交' };
+const actionText: Record<string, string> = { close: '已处理', no_response: '无需处理', snooze: '推迟', link: '链接', escalate: '升级', transfer: '转交', submit: '提交', approve: '通过', reject: '驳回' };
+/** 礼物申请（RM 节点有 submit）上的 close 是「不申请了」，不是「已处理」。 */
+const textOf = (n: ChainNode, a: string) => (a === 'close' && n.actions.includes('submit') ? '关闭' : actionText[a] ?? a);
 
 interface Data extends Record<string, unknown> {
   node?: ChainNode;
@@ -79,6 +82,8 @@ function ChainBox({ data }: NodeProps) {
       <Handle type="target" position={Position.Left} id="in" />
       <Handle type="source" position={Position.Right} id="next" />
       <Handle type="source" position={Position.Bottom} id="done" />
+      <Handle type="source" position={Position.Top} id="back" />
+      <Handle type="target" position={Position.Top} id="redo" />
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
         <Typography.Text strong ellipsis style={{ maxWidth: 140 }}>
           {n.name || n.id}
@@ -95,7 +100,7 @@ function ChainBox({ data }: NodeProps) {
       <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
         {n.actions.map((a) => (
           <Tag key={a} style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '18px' }}>
-            {actionText[a] ?? a}
+            {textOf(n, a)}
           </Tag>
         ))}
       </div>
@@ -139,11 +144,16 @@ export function ChainCanvas(props: {
     if (list.length > 0) out.push({ id: 'e-start', source: '__start', sourceHandle: 'next', target: list[0].id, targetHandle: 'in', markerEnd: arrow('#8c8c8c'), style: { stroke: '#8c8c8c' } });
     list.forEach((n, i) => {
       const next = list[i + 1];
-      if (next && n.actions.includes('escalate')) {
-        out.push({ id: `e-${n.id}-esc`, source: n.id, sourceHandle: 'next', target: next.id, targetHandle: 'in', label: '升级',
+      const forward = ['escalate', 'submit'].find((a) => n.actions.includes(a));
+      if (next && forward) {
+        out.push({ id: `e-${n.id}-esc`, source: n.id, sourceHandle: 'next', target: next.id, targetHandle: 'in', label: actionText[forward],
           markerEnd: arrow('#fa8c16'), style: { stroke: '#fa8c16' }, labelStyle: { fill: '#d46b08', fontSize: 12 } });
       }
-      const ends = n.actions.filter((a) => a === 'close' || a === 'no_response').map((a) => actionText[a]);
+      if (n.actions.includes('reject') && i > 0) {
+        out.push({ id: `e-${n.id}-back`, source: n.id, sourceHandle: 'back', target: list[0].id, targetHandle: 'redo', type: 'smoothstep', label: '驳回',
+          markerEnd: arrow('#ff4d4f'), style: { stroke: '#ff4d4f', strokeDasharray: '4 3' }, labelStyle: { fill: '#cf1322', fontSize: 12 } });
+      }
+      const ends = n.actions.filter((a) => ['close', 'no_response', 'approve'].includes(a)).map((a) => textOf(n, a));
       if (ends.length > 0) {
         out.push({ id: `e-${n.id}-end`, source: n.id, sourceHandle: 'done', target: '__end', targetHandle: 'done', type: 'smoothstep',
           label: ends.join(' / '), markerEnd: arrow('#52c41a'), style: { stroke: '#52c41a' }, labelStyle: { fill: '#389e0d', fontSize: 12 },

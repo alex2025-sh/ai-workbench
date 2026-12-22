@@ -360,6 +360,14 @@ func (r *Runner) Push(ctx context.Context, env Envelope) (bool, error) {
 	if cur != nil && env.OccurredAt < cur.SourceAt {
 		return false, nil // 比已应用的消息旧：乱序或重复投递
 	}
+	if tasktype.IsGift(env.TaskType) {
+		if env.Op == OpClose {
+			return false, fmt.Errorf("%w: 礼物申请只能由审批或 RM 关闭来结束，不接受 close", ErrBadEnvelope)
+		}
+		if cur != nil {
+			return false, nil // 推送只负责创建，重复的 key 不覆盖 RM 填写的内容
+		}
+	}
 	switch env.Op {
 	case OpUpsert:
 		vals, err := decodeFields(def, env.Fields)

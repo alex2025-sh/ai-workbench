@@ -4,6 +4,8 @@ DataSource: root:@tcp(127.0.0.1:3306)/ai_workbench?parseTime=true&loc=UTC&charse
 Datasources:
   appeal_ro: root:@tcp(127.0.0.1:3306)/biz_mock?charset=utf8mb4
 RelationsFile: deploy/mock/vip_rm.yaml
+VipOps:
+  BaseURL: http://127.0.0.1:8088/mock/vipops   # 本地由 cmd/devgw 模拟；线上换成真实地址，并配置 Token
 WebBase: http://127.0.0.1:5173   # Lark 卡片「在工作台处理」的地址
 
 Log:

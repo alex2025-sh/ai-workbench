@@ -75,6 +75,15 @@ service TaskService {
   rpc UpdatePriority(UpdatePriorityReq) returns (TaskSummary); // POST /byai_platform/api/v1/task/priority
 }
 
+// 礼物申请（vip_gift）：RM 提交 → COE 审批 → 自动在 VipOps 建单
+service GiftService {
+  // 提交申请。在信号任务上：创建礼物任务并直接交给 COE；在礼物任务上：RM 修改后（重新）提交
+  rpc SubmitGift(SubmitGiftReq) returns (TaskSummary); // POST /byai_platform/api/v1/gift/submit
+
+  // COE 通过或驳回
+  rpc ReviewGift(ReviewGiftReq) returns (TaskSummary); // POST /byai_platform/api/v1/gift/review
+}
+
 // 配置页的下拉选项
 service CatalogService {
   // 平台注册的只读数据源连接
@@ -263,11 +272,14 @@ message Card {
 
 // 调用人在当前节点可以执行的动作
 message ActionOption {
-  string key = 1;                // close / no_response / snooze / escalate / link
+  string key = 1;                // close / no_response / snooze / escalate / link / plugin
   string label = 2;
   repeated int64 snooze_ms = 3;  // snooze：可选的推迟时长
   string url = 4;                // link：渲染后的链接
   string next_node_name = 5;     // escalate：下一个节点
+  // plugin：点击后交给前端插件的结构 {pluginKey, input, requiresAiTarget, eventPolicies}
+  bytes launch_json = 6;
+  string disabled_reason = 7;    // 非空时按钮不可用，如已有进行中的申请
 }
 
 message TaskSummary {
@@ -292,6 +304,8 @@ message TaskSummary {
   bool can_claim = 21;     // 待认领，调用人可以认领
   bool can_transfer = 22;  // 调用人可以转交
   bool claim_node = 23;    // 当前节点是认领节点：转交时可以放回待认领
+  int64 version = 24;      // 每次变化加一
+  bool by_ai = 25;         // 由 AI 创建
 }
 
 message TaskCount {
@@ -348,6 +362,43 @@ message TaskDetail {
   bool can_update_priority = 7;
   bool read_only = 8;        // 经手人只能查看
   int32 transfer_count = 9;  // 转交次数
+  repeated LinkedTask linked = 10;  // 关联任务：来源在前，发起的在后
+  JobResult job = 11;               // 礼物申请通过后在 VipOps 建单的结果
+}
+
+// 没有权限打开的也会列出标题与状态，让 COE 知道申请从哪里来
+message LinkedTask {
+  int64 id = 1;
+  bool origin = 2;  // true：本任务是从它发起的
+  string task_type_name = 3;
+  string title = 4;
+  TaskStatus status = 5;
+  string resolution = 6;
+  string node_name = 7;
+  string assignee_id = 8;
+  bool can_open = 9;
+  JobResult job = 10;
+}
+
+message JobResult {
+  string status = 1;  // pending（含自动重试）/ succeeded / failed
+  string id = 2;      // VipOps 单号
+  string error = 3;
+  bool uncertain = 4;  // failed：对方没有明确拒绝，可能已经建单，重新申请前要先核对
+}
+
+message SubmitGiftReq {
+  int64 task_id = 1;
+  bytes fields_json = 2;     // {uid, site_id, distribute_logic, gift_set, distribution_date, remark}，没有传的用原值
+  bool by_ai = 3;            // AI 代为创建：只能在信号任务上用，停在 RM 等确认，可以不填全
+  int64 expect_version = 4;  // 可选：调用人看到的任务版本
+}
+
+message ReviewGiftReq {
+  int64 task_id = 1;
+  bool approve = 2;
+  string note = 3;           // 驳回时必填
+  int64 expect_version = 4;  // 必填：调用人看到的任务版本，保证批的就是看到的内容
 }
 
 message ActTaskReq {

@@ -7,6 +7,7 @@ import TaskDetail from './pages/TaskDetail';
 import TaskTypeDetail from './pages/TaskTypeDetail';
 import TaskTypeEditor from './pages/TaskTypeEditor';
 import TaskTypes from './pages/TaskTypes';
+import { PluginHost } from './plugins/host';
 
 const menu = [
   { key: '/tasks', label: '任务工作台' },
@@ -48,7 +49,8 @@ export default function App() {
       <Layout.Content style={{ padding: screens.md ? 24 : 12, maxWidth: 1400, width: '100%', margin: '0 auto' }}>
         {error && <Alert type="error" showIcon message={`无法读取开发身份（cmd/devgw 是否已启动？）：${error}`} style={{ marginBottom: 16 }} />}
         {/* 切换身份后整页重新加载数据 */}
-        <Routes key={user}>
+        <PluginHost key={user}>
+        <Routes>
           <Route path="/" element={<Navigate to="/tasks" replace />} />
           <Route path="/tasks" element={<MyTasks />} />
           <Route path="/tasks/:id" element={<TaskDetail />} />
@@ -57,6 +59,7 @@ export default function App() {
           <Route path="/config/task-types/:key/edit" element={<TaskTypeEditor />} />
           <Route path="*" element={<Navigate to="/tasks" replace />} />
         </Routes>
+        </PluginHost>
       </Layout.Content>
     </Layout>
   );

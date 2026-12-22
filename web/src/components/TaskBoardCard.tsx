@@ -39,6 +39,7 @@ export function TaskBoardCard(props: { task: TaskSummary; onChanged: () => void 
           <Tag color={taskStatusColor[t.status]} style={{ marginInlineEnd: 0, flex: 'none' }}>
             {taskStatusLabel[t.status]}
           </Tag>
+          {t.by_ai && <Tag color="geekblue" style={{ marginInlineEnd: 0, flex: 'none' }}>AI 创建</Tag>}
           <Typography.Text strong ellipsis={{ tooltip: card?.title }} style={{ flex: 1, minWidth: 0 }}>
             {card?.title || `${t.task_type_key} · ${t.biz_key}`}
           </Typography.Text>

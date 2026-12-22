@@ -6,15 +6,17 @@
 // - 推迟：选择时长（节点配置的选项）；
 // - 升级：弹窗填写备注，显示升级到哪个节点；
 // - 业务链接：新窗口打开，不改变任务状态；
+// - 插件（申请礼物、审批）：把服务端给的 launch 交给前端插件，在右侧抽屉里完成；
 // - 转交：同一节点内交给另一个人，认领节点还可以放回待认领；必须写原因。
 import { DownOutlined, ExportOutlined, MoreOutlined } from '@ant-design/icons';
 import { App as AntApp, Button, Dropdown, Form, Input, Modal, Radio, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
 import { useState, type ReactNode } from 'react';
-import { ApiError } from '../api/client';
+import { ApiError, decodeJson } from '../api/client';
 import { taskApi } from '../api/services';
-import type { ActionOption, TaskSummary } from '../api/types';
+import type { ActionOption, PluginLaunch, TaskSummary } from '../api/types';
 import { fmtDuration } from '../format';
+import { usePlugins } from '../plugins/host';
 
 type Change = 'claimed' | 'started' | 'acted' | 'transferred';
 
@@ -28,6 +30,7 @@ interface Op {
   menu?: MenuProps['items']; // 二级选择（推迟时长）
   onMenu?: (key: string) => void;
   tooltip?: string;
+  disabled?: boolean;
 }
 
 export function TaskActions(props: {
@@ -40,6 +43,7 @@ export function TaskActions(props: {
 }) {
   const t = props.task;
   const { message } = AntApp.useApp();
+  const plugins = usePlugins();
   const [busy, setBusy] = useState<string>();
   const [escalate, setEscalate] = useState<ActionOption>();
   const [note, setNote] = useState('');
@@ -84,8 +88,21 @@ export function TaskActions(props: {
   }
   for (const o of t.actions ?? []) {
     switch (o.key) {
+      case 'plugin':
+        ops.push({
+          key: o.key,
+          label: o.label,
+          primary: ops.length === 0 && !o.disabled_reason,
+          disabled: !!o.disabled_reason,
+          tooltip: o.disabled_reason || undefined,
+          run: () => {
+            const launch = decodeJson<PluginLaunch>(o.launch_json);
+            if (launch) plugins.open({ title: o.label, launch, task: t, onChanged: () => props.onChanged('acted') });
+          },
+        });
+        break;
       case 'close':
-        ops.push({ key: o.key, label: o.label, primary: ops.length === 0, run: () => confirm(o, '任务将以「已处理」完结。') });
+        ops.push({ key: o.key, label: o.label, primary: ops.length === 0, run: () => confirm(o, t.task_type_key === 'vip_gift' ? '这个礼物不再申请，任务结束。之后可以从来源任务重新发起。' : '任务将以「已处理」完结。') });
         break;
       case 'no_response':
         ops.push({ key: o.key, label: o.label, run: () => confirm(o, '任务将以「无需处理」完结。') });
@@ -122,7 +139,7 @@ export function TaskActions(props: {
         type={op.primary ? 'primary' : 'default'}
         danger={op.danger}
         loading={busy === op.key}
-        disabled={!!busy && busy !== op.key}
+        disabled={op.disabled || (!!busy && busy !== op.key)}
         onClick={op.run}
       >
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{op.label}</span>
@@ -149,10 +166,10 @@ export function TaskActions(props: {
   const limit = props.layout === 'card' ? (props.inline ?? 3) : ops.length;
   const shown = ops.slice(0, limit);
   const more = ops.slice(limit);
-  const moreItems: MenuProps['items'] = more.flatMap((op) =>
+  const moreItems: MenuProps['items'] = more.flatMap((op): NonNullable<MenuProps['items']> =>
     op.menu
       ? [{ key: op.key, label: op.label, children: op.menu.map((m) => ({ ...m!, key: `${op.key}:${String(m!.key)}` })) }]
-      : [{ key: op.key, label: op.label }],
+      : [{ key: op.key, label: op.label, disabled: op.disabled }],
   );
 
   return (

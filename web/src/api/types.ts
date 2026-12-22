@@ -39,11 +39,42 @@ export interface Card {
 }
 
 export interface ActionOption {
-  key: 'close' | 'no_response' | 'snooze' | 'escalate' | 'link';
+  key: 'close' | 'no_response' | 'snooze' | 'escalate' | 'link' | 'plugin';
   label: string;
   snooze_ms: Int64[];
   url: string;
   next_node_name: string;
+  launch_json: Bytes; // plugin：PluginLaunch
+  disabled_reason: string; // 非空时按钮不可用
+}
+
+/** 点击按钮时交给前端插件的结构。 */
+export interface PluginLaunch {
+  pluginKey: string;
+  input: Record<string, string | number | boolean>; // mode 与业务透传参数
+  requiresAiTarget: boolean;
+  eventPolicies: Record<string, { mode: 'send' | 'draft'; contextType: string }>;
+}
+
+/** 礼物申请通过后在 VipOps 建单的结果。 */
+export interface JobResult {
+  status: 'pending' | 'succeeded' | 'failed';
+  id: string;
+  error: string;
+  uncertain: boolean; // 对方没有明确拒绝，可能已经建单
+}
+
+export interface LinkedTask {
+  id: Int64;
+  origin: boolean; // true：本任务是从它发起的
+  task_type_name: string;
+  title: string;
+  status: TaskStatus;
+  resolution: string;
+  node_name: string;
+  assignee_id: string;
+  can_open: boolean;
+  job: JobResult | null;
 }
 
 export interface TaskSummary {
@@ -66,6 +97,8 @@ export interface TaskSummary {
   can_claim: boolean; // 待认领，调用人可以认领
   can_transfer: boolean;
   claim_node: boolean; // 当前节点是认领节点：转交时可以放回待认领
+  version: Int64;
+  by_ai: boolean; // 由 AI 创建
 }
 
 export interface TaskCount {
@@ -110,6 +143,8 @@ export interface TaskDetail {
   can_update_priority: boolean;
   read_only: boolean;
   transfer_count: number;
+  linked: LinkedTask[];
+  job: JobResult | null;
 }
 
 // ---- 任务类型
