@@ -100,7 +100,7 @@ func (t *TaskType) CheckValues(vals Values, requireAll bool) error {
 		case FieldNumber, FieldMoney:
 			ok = decimal.MatchString(s)
 		case FieldDatetime:
-			_, ok = asTime(s)
+			_, ok = ParseTime(s)
 		case FieldEnum:
 			ok = false
 			for _, o := range f.Options {

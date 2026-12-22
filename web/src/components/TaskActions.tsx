@@ -46,6 +46,7 @@ export function TaskActions(props: {
   const plugins = usePlugins();
   const [busy, setBusy] = useState<string>();
   const [escalate, setEscalate] = useState<ActionOption>();
+  const [closing, setClosing] = useState<ActionOption>();
   const [note, setNote] = useState('');
   const [transfer, setTransfer] = useState<{ open: boolean; release: boolean; to: string; reason: string }>({ open: false, release: false, to: '', reason: '' });
 
@@ -102,7 +103,7 @@ export function TaskActions(props: {
         });
         break;
       case 'close':
-        ops.push({ key: o.key, label: o.label, primary: ops.length === 0, run: () => confirm(o, '任务将以「已处理」完结。') });
+        ops.push({ key: o.key, label: o.label, primary: ops.length === 0, run: () => (o.note_required ? setClosing(o) : confirm(o, '任务将以「已处理」完结。')) });
         break;
       case 'no_response':
         ops.push({ key: o.key, label: o.label, run: () => confirm(o, '任务将以「无需处理」完结。') });
@@ -211,6 +212,25 @@ export function TaskActions(props: {
       >
         <p>任务将交给下一个节点处理，你仍然可以查看，但不能再处理。</p>
         <Input.TextArea rows={3} placeholder="备注（选填），如已尝试的处理" value={note} onChange={(e) => setNote(e.target.value)} />
+      </Modal>
+      <Modal
+        title={`确认「${closing?.label ?? ''}」？`}
+        open={!!closing}
+        okText={closing?.label}
+        cancelText="取消"
+        okButtonProps={{ disabled: !note.trim() }}
+        confirmLoading={busy === 'close'}
+        onCancel={() => setClosing(undefined)}
+        onOk={async () => {
+          if (closing && (await act(closing, { note: note.trim() }))) {
+            setClosing(undefined);
+            setNote('');
+          }
+        }}
+        destroyOnClose
+      >
+        <p>任务会结束，之后可以从来源任务重新发起。</p>
+        <Input.TextArea rows={3} aria-label="关闭原因" placeholder="原因（必填）" value={note} onChange={(e) => setNote(e.target.value)} />
       </Modal>
       <Modal
         title="转交"

@@ -8,7 +8,8 @@
 // 字段名为 proto 中的 snake_case；int64 输出为字符串、bytes 输出为 base64（proto3 JSON 映射）。
 // 错误返回 {"code": "<gRPC 状态码名>", "message": "..."}，HTTP 状态码与 grpc-gateway 的默认映射一致。
 //
-// 另有开发专用的 GET /dev/users：列出 mock 中的人员、所在节点与接口级权限，供前端的「切换身份」使用。
+// 另外模拟 VipOps 的建单接口（/mock/vipops），异常情况见 integrations/vipops.Mock。
+// 还有开发专用的 GET /dev/users：列出 mock 中的人员、所在节点与接口级权限，供前端的「切换身份」使用。
 package main
 
 import (
@@ -26,6 +27,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/alex2025-sh/ai-workbench/integrations/vipops"
 	"github.com/alex2025-sh/ai-workbench/internal/pkg/yamljson"
 	"github.com/alex2025-sh/ai-workbench/internal/tasktype"
 )
@@ -53,6 +55,7 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/byai_platform/", &gateway{conn: conn, routes: routes, timeout: 30 * time.Second})
+	mux.Handle("/mock/vipops/", &vipops.Mock{}) // 单号只在内存里，重启 devgw 后重新编号
 	mux.HandleFunc("GET /dev/users", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"users": users})

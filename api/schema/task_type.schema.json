@@ -59,10 +59,16 @@
       "type": "array",
       "minItems": 1,
       "maxItems": 10,
-      "description": "人工节点链：任务创建时进入第一个节点，escalate 进入下一个，close / no_response 结束。启用 submit / approve / reject / withdraw 的是审批流，规则见 docs/task-type-spec.md。",
+      "description": "人工节点链：任务创建时进入第一个节点，escalate 进入下一个，close / no_response 结束。启用 submit / approve / reject 的是审批流，规则见 docs/task-type-spec.md。",
       "items": {
         "$ref": "#/$defs/node"
       }
+    },
+    "on_approved": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "maxLength": 64,
+      "description": "审批流：最后一级通过后自动调用的外部接口，如 vipops.create_gift_job。可选值由平台注册。"
     }
   },
   "$defs": {
@@ -269,7 +275,6 @@
               "transfer",
               "create_task",
               "submit",
-              "withdraw",
               "approve",
               "reject"
             ]
@@ -338,7 +343,7 @@
             "label",
             "launch"
           ],
-          "description": "打开前端插件的按钮。启用 submit / withdraw / approve / reject / create_task 时必填，这些动作在插件里完成。",
+          "description": "打开前端插件的按钮。启用 submit / approve / reject / create_task 时必填，这些动作在插件里完成。",
           "properties": {
             "label": {
               "type": "string",

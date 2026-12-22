@@ -12,7 +12,7 @@ export const steps = [
 /** 问题路径 → 步骤下标。 */
 export function stepOf(path: string): number {
   if (path.startsWith('fields')) return 1;
-  if (path.startsWith('nodes')) return 2;
+  if (path.startsWith('nodes') || path === 'on_approved') return 2;
   if (path.startsWith('card')) return 3;
   return 0; // source、key、name 等基本信息
 }
@@ -45,9 +45,9 @@ export function IssueList({ issues }: { issues: Issue[] }) {
 
 export const fieldTypeLabel: Record<FieldType, string> = { text: '文本', number: '数字', money: '金额', datetime: '日期时间', enum: '枚举' };
 export const piiLabel: Record<string, string> = { mask_middle: '中间打码', hash: '哈希', drop: '不显示' };
-export const actionLabel: Record<ActionKey, string> = { close: '已处理', no_response: '无需处理', snooze: '推迟', link: '业务链接', escalate: '升级', transfer: '转交', create_task: '发起关联任务', submit: '提交审批', withdraw: '撤回', approve: '通过', reject: '驳回' };
+export const actionLabel: Record<ActionKey, string> = { close: '已处理', no_response: '无需处理', snooze: '推迟', link: '业务链接', escalate: '升级', transfer: '转交', create_task: '发起关联任务', submit: '提交审批', approve: '通过', reject: '驳回' };
 export const actionHelp: Record<ActionKey, string> = {
-  close: '任务完结，结果「已处理」',
+  close: '任务完结，结果「已处理」；审批流的提交节点上是「关闭」：不申请了，必须写原因',
   no_response: '任务完结，结果「无需处理」',
   snooze: '推迟，到期后回到待处理并重新通知',
   link: '打开业务系统链接，不改变任务状态',
@@ -55,13 +55,12 @@ export const actionHelp: Record<ActionKey, string> = {
   transfer: '留在当前节点，交给另一个人（认领节点还可以放回待认领）',
   create_task: '从这个任务发起一个审批流任务，两个任务互相关联',
   submit: '审批流的第一个节点：填写内容，交给下一个节点审批',
-  withdraw: '审批流的第一个节点：不申请了，任务完结',
   approve: '审批节点：通过；最后一个节点通过后任务完结',
   reject: '审批节点：退回第一个节点，由提交人修改后重新提交',
 };
-export const allActions: ActionKey[] = ['close', 'no_response', 'snooze', 'link', 'escalate', 'transfer', 'create_task', 'submit', 'withdraw', 'approve', 'reject'];
+export const allActions: ActionKey[] = ['close', 'no_response', 'snooze', 'link', 'escalate', 'transfer', 'create_task', 'submit', 'approve', 'reject'];
 /** 只用于审批流的动作。 */
-export const approvalActions: ActionKey[] = ['submit', 'withdraw', 'approve', 'reject'];
+export const approvalActions: ActionKey[] = ['submit', 'approve', 'reject'];
 /** 在前端插件里完成的动作：启用后需要配置插件，任务上只显示一个打开插件的按钮。 */
 export const pluginActions: ActionKey[] = ['create_task', ...approvalActions];
 

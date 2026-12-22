@@ -46,6 +46,8 @@ internal/task/     任务状态与优先级、Apply 状态机、存储（事务�
 internal/source/   SQL 来源（只读查询、结果集对比）与推送
 internal/assign/   分配器（relation + 兜底人 / pool 随机 / claim 群认领）、业务关系、选择策略
 internal/notify/   outbox 投递与 Lark（本地 mock）
+internal/callout/  审批通过后的外部调用（注册表、执行、结果）
+integrations/      业务系统的适配器：vipops（礼物建单；mock.go 是本地与测试用的模拟）
 internal/registry/ 草稿、校验（含数据源 / 关系引用）、发布、版本
 internal/ticker/   xxl-job 调度入口（wb-ticker）
 internal/bootstrap/ 组装（app/rpc、app/worker、wbctl 与端到端测试共用；testenv.go 是测试环境）
@@ -60,7 +62,8 @@ internal/pkg/      cursor（分页游标）、yamljson（YAML 1.2 转 JSON）、
 - **流程只有线性的人工节点链**：start → 节点 → end；`escalate` 进入下一个节点，`close` / `no_response` 结束。唯一能往回走的是审批流的 `reject`（回到第一个节点）。不加条件、定时、并行、环等节点，时间类规则写成数据源 SQL 的时间窗口。
 - **分配只有三种**：`relation`（业务关系查人，查不到交给兜底人）、`pool`（一批人中随机）、`claim`（通知到 Lark 群，任何人认领，先到先得；可配置无人认领时再提醒一次群）。新方式实现 `assign.Resolver` 并注册，不加团队与成员管理。
 - **单人决策**：每个节点只由一个人决策；待认领的任务先认领再处理。升级换节点，转交（`transfer`，必须写原因）在同一节点内换人或放回待认领。
-- **审批流**（节点启用 `submit` / `approve` / `reject` / `withdraw`）：任务本身就是申请记录，不建业务表，最后一级通过后任务就结束，不调用业务系统。只能由「通过」或「撤回」完结：不接受推送 close，内置动作只开放 `transfer`。提交过的人不能审批。
+- **审批流**（节点启用 `submit` / `approve` / `reject`）：任务本身就是申请记录，不建业务表，最后一级通过后任务就结束。提交后不能撤回，不想申请的由处理人在提交节点 `close`（必须写原因）；不接受推送 close，其他内置动作只开放 `transfer`。提交过的人不能审批。
+- **通过后的外部调用**（`on_approved`）：经 outbox 执行，结果只写 `task.ext.callout`，不重新打开任务。平台只认识名字，业务逻辑全在 `integrations/<系统>` 的适配器里；自动与手动重试用同一个幂等键。
 - **关联任务**：`create_task` 从信号任务发起审批流任务，两边记在 `task.ext.links`，只用于展示和跳转，状态互不影响。AI 代建（`by_ai`）的任务停在提交节点，由处理人提交。
 - **前端插件**：`nodes[].plugin.launch` 是与前端的约定（camelCase，原样下发），后端只替换 `input` 的占位，不出现具体业务。
 - **节点 id 不让业务填**：前端自动生成且不展示；任务行记录节点 id，所以发布后不改 id。
@@ -95,4 +98,4 @@ cd web && npm run dev  # 前端（127.0.0.1:5173，代理到 devgw）
 ## 当前进度
 
 - 已完成：任务类型契约与校验；三种分配器；状态机与任务中心（认领、开始处理、已处理、无需处理、推迟、升级、转交、待认领再次提醒、优先级）；审批流、关联任务与礼物申请示例；SQL 来源与推送；outbox 与 Lark 通知（私聊与发群，mock）；ticker；gRPC 接口；wbctl、devgw；前端（任务工作台三个 Tab、任务详情、四步配置与节点链画布、任务类型只读详情）。VIP 三个任务类型（relation + 兜底人、pool 随机、claim 群认领）端到端测试通过。
-- 未完成：Lark 真实接入（卡片回调与卡片更新放二期）、Kafka 消费、关系服务与 BSP 的真实接入、审批平台。
+- 未完成：VipOps 建单的真实对接（接口约定是假设的，见 `integrations/vipops`）、Lark 真实接入（卡片回调与卡片更新放二期）、Kafka 消费、关系服务与 BSP 的真实接入、审批平台。

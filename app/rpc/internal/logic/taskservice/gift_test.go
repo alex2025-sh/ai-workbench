@@ -15,6 +15,7 @@ import (
 	"github.com/alex2025-sh/ai-workbench/app/rpc/internal/rpctest"
 	"github.com/alex2025-sh/ai-workbench/app/rpc/pb"
 	"github.com/alex2025-sh/ai-workbench/internal/source"
+	"github.com/alex2025-sh/ai-workbench/internal/tasktype"
 )
 
 const (
@@ -176,7 +177,7 @@ func TestGiftFlow(t *testing.T) {
 	if v.NodeId != "rm" || v.AssigneeId != alice || v.Status != pb.TaskStatus_TASK_STATUS_PENDING {
 		t.Fatalf("rejected = %v", v)
 	}
-	if f, err = NewGetTaskFormLogic(rpctest.As(alice), g.env.Svc).GetTaskForm(&pb.TaskIdReq{Id: v.Id}); err != nil || f.Note != "换个套组" || !slices.Equal(f.Actions, []string{"submit", "withdraw"}) {
+	if f, err = NewGetTaskFormLogic(rpctest.As(alice), g.env.Svc).GetTaskForm(&pb.TaskIdReq{Id: v.Id}); err != nil || f.Note != "换个套组" || !slices.Equal(f.Actions, []string{"submit"}) {
 		t.Fatalf("form after reject = %v %v", f, err)
 	}
 	mine := g.find(alice, "vip_gift")
@@ -184,8 +185,8 @@ func TestGiftFlow(t *testing.T) {
 		t.Fatalf("rm launch = %v", launch)
 	}
 
-	// 只传改动的字段，其余保持原值；COE 用旧页面审批会被拒绝
-	v = g.must(g.act(alice, mine, "submit", []byte(`{"gift_set":"生日礼盒 B"}`), ""))
+	// 只传改动的字段，其余保持原值，UID 也可以改；COE 用旧页面审批会被拒绝
+	v = g.must(g.act(alice, mine, "submit", []byte(`{"gift_set":"生日礼盒 B","uid":"10000002"}`), ""))
 	_, err = g.act(v.AssigneeId, stale, "approve", nil, "")
 	wantCode(t, err, codes.Aborted)
 	v = g.must(g.act(v.AssigneeId, v, "approve", nil, "同意"))
@@ -193,7 +194,7 @@ func TestGiftFlow(t *testing.T) {
 		t.Fatalf("approved = %v", v)
 	}
 	d = g.detail(alice, v.Id)
-	if d.Fields[3].Value != "生日礼盒 B" || d.Fields[5].Value != "客户下周生日" {
+	if d.Fields[0].Value != "10000002" || d.Fields[3].Value != "生日礼盒 B" || d.Fields[5].Value != "客户下周生日" {
 		t.Fatalf("fields = %v", d.Fields)
 	}
 
@@ -205,7 +206,7 @@ func TestGiftFlow(t *testing.T) {
 	g.must(g.act(alice, s.Task, "close", nil, ""))
 }
 
-// AI 代建：留下任务记录，停在 RM 节点；RM 核对、补齐后提交，或者撤回。
+// AI 代建：留下任务记录，停在 RM 节点；RM 核对、补齐后提交，或者关闭。
 func TestGiftByAI(t *testing.T) {
 	g := newGift(t)
 	v := g.must(g.create(alice, &pb.CreateLinkedTaskReq{Id: g.src.Id, FieldsJson: []byte(`{"gift_set":"生日礼盒 A"}`), ByAi: true}))
@@ -217,11 +218,18 @@ func TestGiftByAI(t *testing.T) {
 	}
 	_, err := g.act(alice, v, "submit", nil, "") // AI 没填全
 	wantCode(t, err, codes.InvalidArgument)
-	v = g.must(g.act(alice, v, "withdraw", nil, ""))
-	if v.Resolution != "withdrawn" {
-		t.Fatalf("withdrawn = %v", v)
+	// 不申请了：RM 关闭，必须写原因
+	if a := v.Actions[len(v.Actions)-1]; a.Key != "close" || a.Label != "关闭" || !a.NoteRequired {
+		t.Fatalf("close option = %v", a)
 	}
-	// 撤回后可以重新发起
+	if _, err := g.act(alice, v, "close", nil, " "); err == nil {
+		t.Fatal("closing needs a reason")
+	}
+	v = g.must(g.act(alice, v, "close", nil, "客户已离开"))
+	if v.Resolution != "closed" || g.detail(alice, v.Id).Callout != nil {
+		t.Fatalf("closed = %v", v)
+	}
+	// 关闭后可以重新发起
 	v = g.must(g.create(alice, &pb.CreateLinkedTaskReq{Id: g.src.Id, ByAi: true}))
 	if v = g.must(g.act(alice, v, "submit", g.fields(nil), "")); v.NodeId != "coe" {
 		t.Fatalf("submitted = %v", v)
@@ -299,5 +307,126 @@ func TestGiftCreateOnce(t *testing.T) {
 	wg.Wait()
 	if n := len(g.detail(alice, g.src.Id).Linked); ok != 1 || n != 1 {
 		t.Fatalf("created %d, linked %d", ok, n)
+	}
+}
+
+// approved 走到 COE 通过，返回通过后的详情（COE 视角）。
+func (g *gift) approved(set string) *pb.TaskDetail {
+	g.t.Helper()
+	v := g.must(g.create(alice, &pb.CreateLinkedTaskReq{Id: g.src.Id, FieldsJson: g.fields(map[string]string{"gift_set": set})}))
+	if calls, _ := g.env.VipOps.Stats(); calls != 0 {
+		g.t.Fatal("called before the approval")
+	}
+	coe := v.AssigneeId
+	v = g.must(g.act(coe, v, "approve", nil, ""))
+	if v.Status != pb.TaskStatus_TASK_STATUS_SOLVED || v.Resolution != "approved" {
+		g.t.Fatalf("approved = %v", v)
+	}
+	return g.detail(coe, v.Id)
+}
+
+func (g *gift) retry(user string, id int64) error {
+	_, err := NewRetryCalloutLogic(rpctest.As(user), g.env.Svc).RetryCallout(&pb.TaskIdReq{Id: id})
+	return err
+}
+
+func (g *gift) tick(d time.Duration) {
+	g.t.Helper()
+	g.env.Advance(d)
+	_ = g.env.Ticker.Tick(rpctest.As("")) // 对方故障时 Tick 会返回错误，属于预期
+}
+
+// failures 返回某人收到的建单失败通知数。
+func (g *gift) failures(user string) int {
+	n := 0
+	for _, s := range g.env.Lark.Sent() {
+		if s.Target == user && slices.ContainsFunc(s.Card.Fields, func(f tasktype.KV) bool { return f.Label == "建单结果" }) {
+			n++
+		}
+	}
+	return n
+}
+
+// 通过后自动建单，单号记在任务上。
+func TestGiftCallout(t *testing.T) {
+	g := newGift(t)
+	d := g.approved("生日礼盒 A")
+	if c := d.Callout; c.GetStatus() != "succeeded" || c.ExternalId != "JOB-0001" || c.Label != "VipOps 建单" || c.CanRetry {
+		t.Fatalf("callout = %v", c)
+	}
+	if h := d.History[len(d.History)-1]; h.Kind != "callout_done" || h.Actor != "system" {
+		t.Fatalf("history = %v", h)
+	}
+	wantCode(t, g.retry(d.Task.AssigneeId, d.Task.Id), codes.FailedPrecondition) // 成功的不能重试
+}
+
+// 超时但其实建成了：用同一个幂等键重试，只建一个。
+func TestGiftCalloutTimeout(t *testing.T) {
+	g := newGift(t)
+	d := g.approved("超时礼盒")
+	if d.Callout.Status != "pending" || g.failures(alice) != 0 {
+		t.Fatalf("a timeout is not a failure: %v", d.Callout)
+	}
+	g.tick(61 * time.Second)
+	d = g.detail(alice, d.Task.Id)
+	if calls, jobs := g.env.VipOps.Stats(); d.Callout.Status != "succeeded" || calls != 2 || jobs != 1 {
+		t.Fatalf("callout = %v, calls %d jobs %d", d.Callout, calls, jobs)
+	}
+}
+
+// 明确拒绝：不自动重试，通知 RM 与 COE，任务保持完结；RM 可以从信号重新申请。
+func TestGiftCalloutRefused(t *testing.T) {
+	g := newGift(t)
+	d := g.approved("拒绝礼盒")
+	coe, id := d.Task.AssigneeId, d.Task.Id
+	if c := d.Callout; c.Status != "failed" || c.Uncertain || !c.CanRetry || !strings.Contains(c.Error, "不能用于站点") || d.Task.Resolution != "approved" {
+		t.Fatalf("callout = %v", c)
+	}
+	if g.failures(alice) != 1 || g.failures(coe) != 1 {
+		t.Fatalf("notified alice %d, coe %d", g.failures(alice), g.failures(coe))
+	}
+	g.tick(24 * time.Hour)
+	if calls, _ := g.env.VipOps.Stats(); calls != 1 {
+		t.Fatalf("retried a refusal: %d calls", calls)
+	}
+	// 只有审批人和 admin 能原样重试
+	if g.detail(alice, id).Callout.CanRetry {
+		t.Fatal("the applicant cannot retry")
+	}
+	wantCode(t, g.retry(alice, id), codes.PermissionDenied)
+	for _, u := range []string{coe, ops} {
+		if err := g.retry(u, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls, jobs := g.env.VipOps.Stats(); calls != 3 || jobs != 0 || g.failures(alice) != 3 {
+		t.Fatalf("calls %d jobs %d", calls, jobs)
+	}
+	v := g.must(g.create(alice, &pb.CreateLinkedTaskReq{Id: g.src.Id, FieldsJson: g.fields(nil)}))
+	v = g.must(g.act(v.AssigneeId, v, "approve", nil, ""))
+	if c := g.detail(alice, v.Id).Callout; c.Status != "succeeded" {
+		t.Fatalf("second request = %v", c)
+	}
+}
+
+// 对方一直不可用：审批不受影响；重试次数用完后标为结果未知并通知；恢复后审批人重试成功。
+func TestGiftCalloutDown(t *testing.T) {
+	g := newGift(t)
+	g.env.VipOps.SetDown(true)
+	d := g.approved("生日礼盒 A")
+	id := d.Task.Id
+	for range 12 {
+		g.tick(6*time.Hour + time.Minute)
+	}
+	c := g.detail(alice, id).Callout
+	if calls, _ := g.env.VipOps.Stats(); c.Status != "failed" || !c.Uncertain || calls != 10 || g.failures(alice) != 1 {
+		t.Fatalf("callout = %v, calls %d, notified %d", c, calls, g.failures(alice))
+	}
+	g.env.VipOps.SetDown(false)
+	if err := g.retry(d.Task.AssigneeId, id); err != nil {
+		t.Fatal(err)
+	}
+	if c = g.detail(alice, id).Callout; c.Status != "succeeded" || c.Error != "" {
+		t.Fatalf("after recovery = %v", c)
 	}
 }

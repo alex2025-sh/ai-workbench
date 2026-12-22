@@ -36,6 +36,8 @@ var (
 type Refs interface {
 	DatasourceExists(name string) bool
 	RelationExists(name string) bool
+	// CalloutFields 返回外部调用需要的字段；没有注册时 ok 为 false。
+	CalloutFields(name string) (fields []string, ok bool)
 }
 
 // Summary 是任务类型列表中的一行。
@@ -306,6 +308,17 @@ func (r *Registry) Validate(ctx context.Context, body json.RawMessage) (*tasktyp
 	}
 	if t.Source.Kind == tasktype.SourceSQL && !r.Refs.DatasourceExists(t.Source.Datasource) {
 		issues = append(issues, tasktype.Issue{Path: "source.datasource", Message: fmt.Sprintf("数据源连接 %s 不存在", t.Source.Datasource)})
+	}
+	if t.OnApproved != "" {
+		need, ok := r.Refs.CalloutFields(t.OnApproved)
+		if !ok {
+			issues = append(issues, tasktype.Issue{Path: "on_approved", Message: fmt.Sprintf("外部接口 %s 没有注册", t.OnApproved)})
+		}
+		for _, name := range need {
+			if f, ok := t.Field(name); !ok || !f.Required {
+				issues = append(issues, tasktype.Issue{Path: "on_approved", Message: fmt.Sprintf("外部接口 %s 需要必填字段 %s", t.OnApproved, name)})
+			}
+		}
 	}
 	for i, n := range t.Nodes {
 		if n.Assignee.Kind == tasktype.AssigneeRelation && !r.Refs.RelationExists(n.Assignee.Relation) {

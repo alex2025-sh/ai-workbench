@@ -139,7 +139,9 @@ func TestRenderCard(t *testing.T) {
 func TestValidateApproval(t *testing.T) {
 	gift, moment := string(load(t, "vip_gift.yaml")), string(load(t, "vip_moment.yaml"))
 	for name, c := range map[string]struct{ body, old, new, path string }{
-		"other built-in action": {gift, `["submit","withdraw","transfer"]`, `["submit","withdraw","transfer","close"]`, "nodes.0.actions"},
+		"other built-in action": {gift, `["submit","close","transfer"]`, `["submit","close","transfer","snooze"]`, "nodes.0.actions"},
+		"close on review":       {gift, `["approve","reject","transfer"]`, `["approve","reject","close"]`, "nodes.1.actions"},
+		"callout elsewhere":     {moment, `"name":"VIP 礼物时机"`, `"name":"VIP 礼物时机","on_approved":"vipops.create_gift_job"`, "on_approved"},
 		"snooze on review":      {gift, `["approve","reject","transfer"]`, `["approve","reject","snooze"]`, "nodes.1.actions"},
 		"no reject":             {gift, `["approve","reject","transfer"]`, `["approve"]`, "nodes.1.actions"},
 		"kafka source":          {gift, `{"kind":"api"}`, `{"kind":"kafka"}`, "source.kind"},

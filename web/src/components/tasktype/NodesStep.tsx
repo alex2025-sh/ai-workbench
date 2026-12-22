@@ -50,12 +50,14 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
   const { body, onChange } = props;
   const ro = !onChange;
   const [relations, setRelations] = useState<string[]>([]);
+  const [callouts, setCallouts] = useState<string[]>([]);
   const [types, setTypes] = useState<{ value: string; label: string }[]>([]);
   const [sel, setSel] = useState<string | undefined>(props.selected ?? (ro ? undefined : body.nodes[0]?.id));
   useEffect(() => setSel((s) => props.selected ?? s), [props.selected]);
   useEffect(() => {
     if (ro) return;
     catalogApi.relations().then((r) => setRelations(r.names), () => undefined);
+    catalogApi.callouts().then((r) => setCallouts(r.names), () => undefined);
     taskTypeApi.list().then((r) => setTypes(r.items.filter((x) => x.latest_version > 0).map((x) => ({ value: x.key, label: `${x.name}（${x.key}）` }))), () => undefined);
   }, [ro]);
 
@@ -91,6 +93,7 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
 
   const setLaunch = (patch: Partial<PluginLaunch>) => update({ plugin: { ...node!.plugin!, launch: { ...node!.plugin!.launch, ...patch } } });
 
+  const approval = nodes.some((n) => n.actions.some((x) => approvalActions.includes(x)));
   const canvas = (
     <ChainCanvas
       height={240}
@@ -121,6 +124,7 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
     return (
       <Card size="small" title={`节点（${nodes.length}）`}>
         {canvas}
+        {body.on_approved && <Typography.Paragraph style={{ margin: '12px 0 0' }}>全部通过后自动调用 <Typography.Text code>{body.on_approved}</Typography.Text></Typography.Paragraph>}
         <Table<TTNode>
           style={{ marginTop: 12 }}
           size="small"
@@ -161,6 +165,18 @@ export function NodesStep(props: { body: TaskTypeBody; onChange?: (b: TaskTypeBo
         任务创建时进入第一个节点；「升级」交给下一个节点，「已处理 / 无需处理」结束任务。点击节点在下方编辑，右上角添加节点。
       </Typography.Paragraph>
       {canvas}
+      {(approval || body.on_approved) && (
+        <>
+          <IssueList issues={issuesAt(props.issues, 'on_approved')} />
+          <Form.Item label="全部通过后自动调用" tooltip="最后一级通过后任务就结束，再在后台调用外部接口；失败会自动重试，仍不成功时通知提交人和审批人" style={{ margin: '12px 0 0', maxWidth: 460 }}>
+            <Select
+              value={body.on_approved ?? ''}
+              onChange={(v) => onChange?.({ ...body, on_approved: v || undefined })}
+              options={[{ value: '', label: '不调用' }, ...callouts.map((c) => ({ value: c, label: c }))]}
+            />
+          </Form.Item>
+        </>
+      )}
       {!node ? (
         <Empty style={{ marginTop: 24 }} description="点击画布中的节点进行编辑" />
       ) : (

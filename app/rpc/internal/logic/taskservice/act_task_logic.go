@@ -28,7 +28,7 @@ func NewActTaskLogic(ctx context.Context, svcCtx *svc.ServiceContext) *ActTaskLo
 	}
 }
 
-// 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、withdraw、approve、reject（link 在前端打开，不经过后端）
+// 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、approve、reject（link 在前端打开，不经过后端）
 func (l *ActTaskLogic) ActTask(in *pb.ActTaskReq) (*pb.TaskSummary, error) {
 	c, err := rpcx.RequireCaller(l.ctx, l.svcCtx)
 	if err != nil {
@@ -37,7 +37,7 @@ func (l *ActTaskLogic) ActTask(in *pb.ActTaskReq) (*pb.TaskSummary, error) {
 	ev := task.Event{Kind: task.EvAct, Actor: c.User, Action: in.Action, Note: strings.TrimSpace(in.Note), ExpectNode: in.ExpectNode,
 		Snooze: time.Duration(in.SnoozeMs) * time.Millisecond, ExpectVersion: in.ExpectVersion}
 	switch in.Action {
-	case tasktype.ActionClose, tasktype.ActionNoResponse, tasktype.ActionSnooze, tasktype.ActionWithdraw:
+	case tasktype.ActionClose, tasktype.ActionNoResponse, tasktype.ActionSnooze:
 	case tasktype.ActionReject:
 		if ev.Note == "" {
 			return nil, rpcx.Invalid("请填写驳回原因")

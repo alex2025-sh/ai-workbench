@@ -1,9 +1,9 @@
 // 礼物申请插件（gift.application）。三种 mode：
 //   create   RM 在来源任务上发起申请，提交后直接到 COE；
-//   review   RM 核对 AI 代建的、推送来的或被驳回的申请，可以修改、提交或撤回；
+//   review   RM 核对 AI 代建的、推送来的或被驳回的申请，可以修改后提交；
 //   approve  COE 审批：通过或驳回，内容只读。
 // 能点哪些按钮只看服务端返回的 form.actions，mode 只决定文案。
-import { Alert, App as AntApp, Button, DatePicker, Descriptions, Form, Input, Popconfirm, Select, Space, Spin } from 'antd';
+import { Alert, App as AntApp, Button, DatePicker, Descriptions, Form, Input, Select, Space, Spin } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import timezone from 'dayjs/plugin/timezone';
 import utc from 'dayjs/plugin/utc';
@@ -16,7 +16,7 @@ import type { PluginProps } from '../host';
 const intro: Record<string, string> = {
   create: '提交后会创建一个礼物申请任务并交给 COE，当前任务保持不变。',
   review: '请核对内容，确认后提交给 COE。',
-  approve: '通过后申请任务就结束了；驳回会退回给申请人修改。',
+  approve: '通过后任务结束，并自动在 VipOps 建单，不能撤销；驳回会退回给申请人修改。',
 };
 
 dayjs.extend(utc);
@@ -109,11 +109,6 @@ export default function GiftApplication({ launch, task, emit, done }: PluginProp
         {can('submit') && <Button type="primary" loading={busy === 'submit'} onClick={() => void run('submit', '提交')}>提交给 {data.next_assignee}</Button>}
         {can('approve') && <Button type="primary" loading={busy === 'approve'} onClick={() => void run('approve', '通过')}>通过</Button>}
         {can('reject') && <Button danger loading={busy === 'reject'} onClick={() => void run('reject', '驳回')}>驳回</Button>}
-        {can('withdraw') && (
-          <Popconfirm title="不申请了？" description="申请任务会结束，之后可以重新发起。" okText="撤回" cancelText="取消" onConfirm={() => run('withdraw', '撤回')}>
-            <Button loading={busy === 'withdraw'}>撤回</Button>
-          </Popconfirm>
-        )}
       </Space>
     </Space>
   );

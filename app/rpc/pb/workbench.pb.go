@@ -1604,6 +1604,7 @@ type ActionOption struct {
 	// plugin：点击后交给前端插件的结构 {pluginKey, input, requiresAiTarget, eventPolicies}，字段占位已替换
 	LaunchJson     []byte `protobuf:"bytes,6,opt,name=launch_json,json=launchJson,proto3" json:"launch_json,omitempty"`
 	DisabledReason string `protobuf:"bytes,7,opt,name=disabled_reason,json=disabledReason,proto3" json:"disabled_reason,omitempty"` // 非空时按钮不可用，如已有进行中的申请
+	NoteRequired   bool   `protobuf:"varint,8,opt,name=note_required,json=noteRequired,proto3" json:"note_required,omitempty"`      // 必须写原因，如审批流的关闭
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -1685,6 +1686,13 @@ func (x *ActionOption) GetDisabledReason() string {
 		return x.DisabledReason
 	}
 	return ""
+}
+
+func (x *ActionOption) GetNoteRequired() bool {
+	if x != nil {
+		return x.NoteRequired
+	}
+	return false
 }
 
 type TaskSummary struct {
@@ -2327,6 +2335,7 @@ type TaskDetail struct {
 	ReadOnly          bool                   `protobuf:"varint,8,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`                // 经手人只能查看
 	TransferCount     int32                  `protobuf:"varint,9,opt,name=transfer_count,json=transferCount,proto3" json:"transfer_count,omitempty"` // 转交次数
 	Linked            []*LinkedTask          `protobuf:"bytes,10,rep,name=linked,proto3" json:"linked,omitempty"`
+	Callout           *CalloutResult         `protobuf:"bytes,11,opt,name=callout,proto3" json:"callout,omitempty"` // 审批通过后的外部调用；没有时为空
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -2417,10 +2426,17 @@ func (x *TaskDetail) GetLinked() []*LinkedTask {
 	return nil
 }
 
+func (x *TaskDetail) GetCallout() *CalloutResult {
+	if x != nil {
+		return x.Callout
+	}
+	return nil
+}
+
 type ActTaskReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	Action        string                 `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`                      // close / no_response / snooze / escalate / submit / withdraw / approve / reject
+	Action        string                 `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`                      // close / no_response / snooze / escalate / submit / approve / reject
 	SnoozeMs      int64                  `protobuf:"varint,3,opt,name=snooze_ms,json=snoozeMs,proto3" json:"snooze_ms,omitempty"` // snooze：必须是节点配置的选项之一
 	Note          string                 `protobuf:"bytes,4,opt,name=note,proto3" json:"note,omitempty"`
 	ExpectNode    string                 `protobuf:"bytes,5,opt,name=expect_node,json=expectNode,proto3" json:"expect_node,omitempty"`           // 调用人看到的节点；任务已离开该节点时拒绝，避免误操作
@@ -2668,7 +2684,7 @@ type TaskForm struct {
 	Version       int64                  `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
 	Title         string                 `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"` // 任务类型名，如「VIP 礼物申请」
 	Fields        []*FormField           `protobuf:"bytes,5,rep,name=fields,proto3" json:"fields,omitempty"`
-	Actions       []string               `protobuf:"bytes,6,rep,name=actions,proto3" json:"actions,omitempty"`                               // 调用人现在可以在插件里做的动作：create_task / submit / withdraw / approve / reject
+	Actions       []string               `protobuf:"bytes,6,rep,name=actions,proto3" json:"actions,omitempty"`                               // 调用人现在可以在插件里做的动作：create_task / submit / approve / reject
 	Note          string                 `protobuf:"bytes,7,opt,name=note,proto3" json:"note,omitempty"`                                     // 最近一次驳回的原因
 	NextAssignee  string                 `protobuf:"bytes,8,opt,name=next_assignee,json=nextAssignee,proto3" json:"next_assignee,omitempty"` // 提交后交给谁的文字说明
 	unknownFields protoimpl.UnknownFields
@@ -2761,6 +2777,91 @@ func (x *TaskForm) GetNextAssignee() string {
 	return ""
 }
 
+// 审批通过后外部调用的状态与结果
+type CalloutResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Label         string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`                             // 如「VipOps 建单」
+	Status        string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`                           // pending（含自动重试）/ succeeded / failed
+	ExternalId    string                 `protobuf:"bytes,3,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"` // 对方返回的单号
+	Error         string                 `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	Uncertain     bool                   `protobuf:"varint,5,opt,name=uncertain,proto3" json:"uncertain,omitempty"` // failed：对方没有明确拒绝，可能已经处理，重新申请前要先核对
+	CanRetry      bool                   `protobuf:"varint,6,opt,name=can_retry,json=canRetry,proto3" json:"can_retry,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CalloutResult) Reset() {
+	*x = CalloutResult{}
+	mi := &file_workbench_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CalloutResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CalloutResult) ProtoMessage() {}
+
+func (x *CalloutResult) ProtoReflect() protoreflect.Message {
+	mi := &file_workbench_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CalloutResult.ProtoReflect.Descriptor instead.
+func (*CalloutResult) Descriptor() ([]byte, []int) {
+	return file_workbench_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *CalloutResult) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *CalloutResult) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *CalloutResult) GetExternalId() string {
+	if x != nil {
+		return x.ExternalId
+	}
+	return ""
+}
+
+func (x *CalloutResult) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *CalloutResult) GetUncertain() bool {
+	if x != nil {
+		return x.Uncertain
+	}
+	return false
+}
+
+func (x *CalloutResult) GetCanRetry() bool {
+	if x != nil {
+		return x.CanRetry
+	}
+	return false
+}
+
 // 关联任务。没有权限打开的也会列出标题与状态，让审批人知道申请从哪里来。
 type LinkedTask struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -2779,7 +2880,7 @@ type LinkedTask struct {
 
 func (x *LinkedTask) Reset() {
 	*x = LinkedTask{}
-	mi := &file_workbench_proto_msgTypes[38]
+	mi := &file_workbench_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2791,7 +2892,7 @@ func (x *LinkedTask) String() string {
 func (*LinkedTask) ProtoMessage() {}
 
 func (x *LinkedTask) ProtoReflect() protoreflect.Message {
-	mi := &file_workbench_proto_msgTypes[38]
+	mi := &file_workbench_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2804,7 +2905,7 @@ func (x *LinkedTask) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkedTask.ProtoReflect.Descriptor instead.
 func (*LinkedTask) Descriptor() ([]byte, []int) {
-	return file_workbench_proto_rawDescGZIP(), []int{38}
+	return file_workbench_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *LinkedTask) GetId() int64 {
@@ -2882,7 +2983,7 @@ type TransferTaskReq struct {
 
 func (x *TransferTaskReq) Reset() {
 	*x = TransferTaskReq{}
-	mi := &file_workbench_proto_msgTypes[39]
+	mi := &file_workbench_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2894,7 +2995,7 @@ func (x *TransferTaskReq) String() string {
 func (*TransferTaskReq) ProtoMessage() {}
 
 func (x *TransferTaskReq) ProtoReflect() protoreflect.Message {
-	mi := &file_workbench_proto_msgTypes[39]
+	mi := &file_workbench_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2907,7 +3008,7 @@ func (x *TransferTaskReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransferTaskReq.ProtoReflect.Descriptor instead.
 func (*TransferTaskReq) Descriptor() ([]byte, []int) {
-	return file_workbench_proto_rawDescGZIP(), []int{39}
+	return file_workbench_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *TransferTaskReq) GetId() int64 {
@@ -2948,7 +3049,7 @@ type UpdatePriorityReq struct {
 
 func (x *UpdatePriorityReq) Reset() {
 	*x = UpdatePriorityReq{}
-	mi := &file_workbench_proto_msgTypes[40]
+	mi := &file_workbench_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2960,7 +3061,7 @@ func (x *UpdatePriorityReq) String() string {
 func (*UpdatePriorityReq) ProtoMessage() {}
 
 func (x *UpdatePriorityReq) ProtoReflect() protoreflect.Message {
-	mi := &file_workbench_proto_msgTypes[40]
+	mi := &file_workbench_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2973,7 +3074,7 @@ func (x *UpdatePriorityReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatePriorityReq.ProtoReflect.Descriptor instead.
 func (*UpdatePriorityReq) Descriptor() ([]byte, []int) {
-	return file_workbench_proto_rawDescGZIP(), []int{40}
+	return file_workbench_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *UpdatePriorityReq) GetId() int64 {
@@ -3003,7 +3104,7 @@ type PushReq struct {
 
 func (x *PushReq) Reset() {
 	*x = PushReq{}
-	mi := &file_workbench_proto_msgTypes[41]
+	mi := &file_workbench_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3015,7 +3116,7 @@ func (x *PushReq) String() string {
 func (*PushReq) ProtoMessage() {}
 
 func (x *PushReq) ProtoReflect() protoreflect.Message {
-	mi := &file_workbench_proto_msgTypes[41]
+	mi := &file_workbench_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3028,7 +3129,7 @@ func (x *PushReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushReq.ProtoReflect.Descriptor instead.
 func (*PushReq) Descriptor() ([]byte, []int) {
-	return file_workbench_proto_rawDescGZIP(), []int{41}
+	return file_workbench_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *PushReq) GetTaskType() string {
@@ -3075,7 +3176,7 @@ type PushResp struct {
 
 func (x *PushResp) Reset() {
 	*x = PushResp{}
-	mi := &file_workbench_proto_msgTypes[42]
+	mi := &file_workbench_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3087,7 +3188,7 @@ func (x *PushResp) String() string {
 func (*PushResp) ProtoMessage() {}
 
 func (x *PushResp) ProtoReflect() protoreflect.Message {
-	mi := &file_workbench_proto_msgTypes[42]
+	mi := &file_workbench_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3100,7 +3201,7 @@ func (x *PushResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PushResp.ProtoReflect.Descriptor instead.
 func (*PushResp) Descriptor() ([]byte, []int) {
-	return file_workbench_proto_rawDescGZIP(), []int{42}
+	return file_workbench_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *PushResp) GetChanged() bool {
@@ -3215,7 +3316,7 @@ const file_workbench_proto_rawDesc = "" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x1b\n" +
 	"\tnode_name\x18\x02 \x01(\tR\bnodeName\x12(\n" +
 	"\x06fields\x18\x03 \x03(\v2\x10.workbench.v1.KVR\x06fields\x12$\n" +
-	"\x04link\x18\x04 \x01(\v2\x10.workbench.v1.KVR\x04link\"\xd5\x01\n" +
+	"\x04link\x18\x04 \x01(\v2\x10.workbench.v1.KVR\x04link\"\xfa\x01\n" +
 	"\fActionOption\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x1b\n" +
@@ -3224,7 +3325,8 @@ const file_workbench_proto_rawDesc = "" +
 	"\x0enext_node_name\x18\x05 \x01(\tR\fnextNodeName\x12\x1f\n" +
 	"\vlaunch_json\x18\x06 \x01(\fR\n" +
 	"launchJson\x12'\n" +
-	"\x0fdisabled_reason\x18\a \x01(\tR\x0edisabledReason\"\xf2\x05\n" +
+	"\x0fdisabled_reason\x18\a \x01(\tR\x0edisabledReason\x12#\n" +
+	"\rnote_required\x18\b \x01(\bR\fnoteRequired\"\xf2\x05\n" +
 	"\vTaskSummary\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\"\n" +
 	"\rtask_type_key\x18\x02 \x01(\tR\vtaskTypeKey\x12$\n" +
@@ -3291,7 +3393,7 @@ const file_workbench_proto_rawDesc = "" +
 	"\tto_status\x18\x06 \x01(\x0e2\x18.workbench.v1.TaskStatusR\btoStatus\x12\x1f\n" +
 	"\vdetail_json\x18\a \x01(\fR\n" +
 	"detailJson\x12\x0e\n" +
-	"\x02at\x18\b \x01(\x03R\x02at\"\xfa\x02\n" +
+	"\x02at\x18\b \x01(\x03R\x02at\"\xb1\x03\n" +
 	"\n" +
 	"TaskDetail\x12-\n" +
 	"\x04task\x18\x01 \x01(\v2\x19.workbench.v1.TaskSummaryR\x04task\x12(\n" +
@@ -3302,7 +3404,8 @@ const file_workbench_proto_rawDesc = "" +
 	"\tread_only\x18\b \x01(\bR\breadOnly\x12%\n" +
 	"\x0etransfer_count\x18\t \x01(\x05R\rtransferCount\x120\n" +
 	"\x06linked\x18\n" +
-	" \x03(\v2\x18.workbench.v1.LinkedTaskR\x06linkedJ\x04\b\x05\x10\x06J\x04\b\x06\x10\a\"\xce\x01\n" +
+	" \x03(\v2\x18.workbench.v1.LinkedTaskR\x06linked\x125\n" +
+	"\acallout\x18\v \x01(\v2\x1b.workbench.v1.CalloutResultR\acalloutJ\x04\b\x05\x10\x06J\x04\b\x06\x10\a\"\xce\x01\n" +
 	"\n" +
 	"ActTaskReq\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x16\n" +
@@ -3336,7 +3439,15 @@ const file_workbench_proto_rawDesc = "" +
 	"\x06fields\x18\x05 \x03(\v2\x17.workbench.v1.FormFieldR\x06fields\x12\x18\n" +
 	"\aactions\x18\x06 \x03(\tR\aactions\x12\x12\n" +
 	"\x04note\x18\a \x01(\tR\x04note\x12#\n" +
-	"\rnext_assignee\x18\b \x01(\tR\fnextAssignee\"\x95\x02\n" +
+	"\rnext_assignee\x18\b \x01(\tR\fnextAssignee\"\xaf\x01\n" +
+	"\rCalloutResult\x12\x14\n" +
+	"\x05label\x18\x01 \x01(\tR\x05label\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\x12\x1f\n" +
+	"\vexternal_id\x18\x03 \x01(\tR\n" +
+	"externalId\x12\x14\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\x12\x1c\n" +
+	"\tuncertain\x18\x05 \x01(\bR\tuncertain\x12\x1b\n" +
+	"\tcan_retry\x18\x06 \x01(\bR\bcanRetry\"\x95\x02\n" +
 	"\n" +
 	"LinkedTask\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x10\n" +
@@ -3395,7 +3506,7 @@ const file_workbench_proto_rawDesc = "" +
 	"\x15ValidateTaskTypeDraft\x12\x1c.workbench.v1.TaskTypeKeyReq\x1a\x1a.workbench.v1.ValidateResp\x12O\n" +
 	"\x14PublishTaskTypeDraft\x12\x1c.workbench.v1.TaskTypeKeyReq\x1a\x19.workbench.v1.PublishResp\x12A\n" +
 	"\bTrialSql\x12\x19.workbench.v1.TrialSqlReq\x1a\x1a.workbench.v1.TrialSqlResp\x12J\n" +
-	"\vPreviewCard\x12\x1c.workbench.v1.PreviewCardReq\x1a\x1d.workbench.v1.PreviewCardResp2\x83\x05\n" +
+	"\vPreviewCard\x12\x1c.workbench.v1.PreviewCardReq\x1a\x1d.workbench.v1.PreviewCardResp2\xc7\x05\n" +
 	"\vTaskService\x12D\n" +
 	"\tListTasks\x12\x1a.workbench.v1.ListTasksReq\x1a\x1b.workbench.v1.ListTasksResp\x12<\n" +
 	"\aGetTask\x12\x17.workbench.v1.TaskIdReq\x1a\x18.workbench.v1.TaskDetail\x12?\n" +
@@ -3403,12 +3514,14 @@ const file_workbench_proto_rawDesc = "" +
 	"\x0fStartProcessing\x12\x17.workbench.v1.TaskIdReq\x1a\x19.workbench.v1.TaskSummary\x12>\n" +
 	"\aActTask\x12\x18.workbench.v1.ActTaskReq\x1a\x19.workbench.v1.TaskSummary\x12P\n" +
 	"\x10CreateLinkedTask\x12!.workbench.v1.CreateLinkedTaskReq\x1a\x19.workbench.v1.TaskSummary\x12>\n" +
-	"\vGetTaskForm\x12\x17.workbench.v1.TaskIdReq\x1a\x16.workbench.v1.TaskForm\x12H\n" +
+	"\vGetTaskForm\x12\x17.workbench.v1.TaskIdReq\x1a\x16.workbench.v1.TaskForm\x12B\n" +
+	"\fRetryCallout\x12\x17.workbench.v1.TaskIdReq\x1a\x19.workbench.v1.TaskSummary\x12H\n" +
 	"\fTransferTask\x12\x1d.workbench.v1.TransferTaskReq\x1a\x19.workbench.v1.TaskSummary\x12L\n" +
-	"\x0eUpdatePriority\x12\x1f.workbench.v1.UpdatePriorityReq\x1a\x19.workbench.v1.TaskSummary2\x8e\x01\n" +
+	"\x0eUpdatePriority\x12\x1f.workbench.v1.UpdatePriorityReq\x1a\x19.workbench.v1.TaskSummary2\xcb\x01\n" +
 	"\x0eCatalogService\x12>\n" +
 	"\x0fListDatasources\x12\x13.workbench.v1.Empty\x1a\x16.workbench.v1.NameList\x12<\n" +
-	"\rListRelations\x12\x13.workbench.v1.Empty\x1a\x16.workbench.v1.NameList2F\n" +
+	"\rListRelations\x12\x13.workbench.v1.Empty\x1a\x16.workbench.v1.NameList\x12;\n" +
+	"\fListCallouts\x12\x13.workbench.v1.Empty\x1a\x16.workbench.v1.NameList2F\n" +
 	"\rIngestService\x125\n" +
 	"\x04Push\x12\x15.workbench.v1.PushReq\x1a\x16.workbench.v1.PushRespB\x06Z\x04./pbb\x06proto3"
 
@@ -3425,7 +3538,7 @@ func file_workbench_proto_rawDescGZIP() []byte {
 }
 
 var file_workbench_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_workbench_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
+var file_workbench_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
 var file_workbench_proto_goTypes = []any{
 	(TaskStatus)(0),               // 0: workbench.v1.TaskStatus
 	(TaskPriority)(0),             // 1: workbench.v1.TaskPriority
@@ -3467,11 +3580,12 @@ var file_workbench_proto_goTypes = []any{
 	(*CreateLinkedTaskReq)(nil),   // 37: workbench.v1.CreateLinkedTaskReq
 	(*FormField)(nil),             // 38: workbench.v1.FormField
 	(*TaskForm)(nil),              // 39: workbench.v1.TaskForm
-	(*LinkedTask)(nil),            // 40: workbench.v1.LinkedTask
-	(*TransferTaskReq)(nil),       // 41: workbench.v1.TransferTaskReq
-	(*UpdatePriorityReq)(nil),     // 42: workbench.v1.UpdatePriorityReq
-	(*PushReq)(nil),               // 43: workbench.v1.PushReq
-	(*PushResp)(nil),              // 44: workbench.v1.PushResp
+	(*CalloutResult)(nil),         // 40: workbench.v1.CalloutResult
+	(*LinkedTask)(nil),            // 41: workbench.v1.LinkedTask
+	(*TransferTaskReq)(nil),       // 42: workbench.v1.TransferTaskReq
+	(*UpdatePriorityReq)(nil),     // 43: workbench.v1.UpdatePriorityReq
+	(*PushReq)(nil),               // 44: workbench.v1.PushReq
+	(*PushResp)(nil),              // 45: workbench.v1.PushResp
 }
 var file_workbench_proto_depIdxs = []int32{
 	6,  // 0: workbench.v1.ListTaskTypesResp.items:type_name -> workbench.v1.TaskTypeSummary
@@ -3505,62 +3619,67 @@ var file_workbench_proto_depIdxs = []int32{
 	25, // 28: workbench.v1.TaskDetail.fields:type_name -> workbench.v1.KV
 	33, // 29: workbench.v1.TaskDetail.nodes:type_name -> workbench.v1.NodeView
 	34, // 30: workbench.v1.TaskDetail.history:type_name -> workbench.v1.HistoryItem
-	40, // 31: workbench.v1.TaskDetail.linked:type_name -> workbench.v1.LinkedTask
-	25, // 32: workbench.v1.FormField.options:type_name -> workbench.v1.KV
-	38, // 33: workbench.v1.TaskForm.fields:type_name -> workbench.v1.FormField
-	0,  // 34: workbench.v1.LinkedTask.status:type_name -> workbench.v1.TaskStatus
-	1,  // 35: workbench.v1.UpdatePriorityReq.priority:type_name -> workbench.v1.TaskPriority
-	8,  // 36: workbench.v1.TaskTypeService.CreateTaskType:input_type -> workbench.v1.CreateTaskTypeReq
-	9,  // 37: workbench.v1.TaskTypeService.ListTaskTypes:input_type -> workbench.v1.ListTaskTypesReq
-	12, // 38: workbench.v1.TaskTypeService.GetTaskType:input_type -> workbench.v1.GetTaskTypeReq
-	11, // 39: workbench.v1.TaskTypeService.ListTaskTypeVersions:input_type -> workbench.v1.TaskTypeKeyReq
-	11, // 40: workbench.v1.TaskTypeService.GetTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
-	17, // 41: workbench.v1.TaskTypeService.SaveTaskTypeDraft:input_type -> workbench.v1.SaveTaskTypeDraftReq
-	11, // 42: workbench.v1.TaskTypeService.DiscardTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
-	11, // 43: workbench.v1.TaskTypeService.ValidateTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
-	11, // 44: workbench.v1.TaskTypeService.PublishTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
-	21, // 45: workbench.v1.TaskTypeService.TrialSql:input_type -> workbench.v1.TrialSqlReq
-	23, // 46: workbench.v1.TaskTypeService.PreviewCard:input_type -> workbench.v1.PreviewCardReq
-	30, // 47: workbench.v1.TaskService.ListTasks:input_type -> workbench.v1.ListTasksReq
-	32, // 48: workbench.v1.TaskService.GetTask:input_type -> workbench.v1.TaskIdReq
-	32, // 49: workbench.v1.TaskService.ClaimTask:input_type -> workbench.v1.TaskIdReq
-	32, // 50: workbench.v1.TaskService.StartProcessing:input_type -> workbench.v1.TaskIdReq
-	36, // 51: workbench.v1.TaskService.ActTask:input_type -> workbench.v1.ActTaskReq
-	37, // 52: workbench.v1.TaskService.CreateLinkedTask:input_type -> workbench.v1.CreateLinkedTaskReq
-	32, // 53: workbench.v1.TaskService.GetTaskForm:input_type -> workbench.v1.TaskIdReq
-	41, // 54: workbench.v1.TaskService.TransferTask:input_type -> workbench.v1.TransferTaskReq
-	42, // 55: workbench.v1.TaskService.UpdatePriority:input_type -> workbench.v1.UpdatePriorityReq
-	2,  // 56: workbench.v1.CatalogService.ListDatasources:input_type -> workbench.v1.Empty
-	2,  // 57: workbench.v1.CatalogService.ListRelations:input_type -> workbench.v1.Empty
-	43, // 58: workbench.v1.IngestService.Push:input_type -> workbench.v1.PushReq
-	16, // 59: workbench.v1.TaskTypeService.CreateTaskType:output_type -> workbench.v1.DraftResp
-	10, // 60: workbench.v1.TaskTypeService.ListTaskTypes:output_type -> workbench.v1.ListTaskTypesResp
-	14, // 61: workbench.v1.TaskTypeService.GetTaskType:output_type -> workbench.v1.GetTaskTypeResp
-	15, // 62: workbench.v1.TaskTypeService.ListTaskTypeVersions:output_type -> workbench.v1.ListVersionsResp
-	16, // 63: workbench.v1.TaskTypeService.GetTaskTypeDraft:output_type -> workbench.v1.DraftResp
-	18, // 64: workbench.v1.TaskTypeService.SaveTaskTypeDraft:output_type -> workbench.v1.SaveTaskTypeDraftResp
-	2,  // 65: workbench.v1.TaskTypeService.DiscardTaskTypeDraft:output_type -> workbench.v1.Empty
-	19, // 66: workbench.v1.TaskTypeService.ValidateTaskTypeDraft:output_type -> workbench.v1.ValidateResp
-	20, // 67: workbench.v1.TaskTypeService.PublishTaskTypeDraft:output_type -> workbench.v1.PublishResp
-	22, // 68: workbench.v1.TaskTypeService.TrialSql:output_type -> workbench.v1.TrialSqlResp
-	24, // 69: workbench.v1.TaskTypeService.PreviewCard:output_type -> workbench.v1.PreviewCardResp
-	31, // 70: workbench.v1.TaskService.ListTasks:output_type -> workbench.v1.ListTasksResp
-	35, // 71: workbench.v1.TaskService.GetTask:output_type -> workbench.v1.TaskDetail
-	28, // 72: workbench.v1.TaskService.ClaimTask:output_type -> workbench.v1.TaskSummary
-	28, // 73: workbench.v1.TaskService.StartProcessing:output_type -> workbench.v1.TaskSummary
-	28, // 74: workbench.v1.TaskService.ActTask:output_type -> workbench.v1.TaskSummary
-	28, // 75: workbench.v1.TaskService.CreateLinkedTask:output_type -> workbench.v1.TaskSummary
-	39, // 76: workbench.v1.TaskService.GetTaskForm:output_type -> workbench.v1.TaskForm
-	28, // 77: workbench.v1.TaskService.TransferTask:output_type -> workbench.v1.TaskSummary
-	28, // 78: workbench.v1.TaskService.UpdatePriority:output_type -> workbench.v1.TaskSummary
-	4,  // 79: workbench.v1.CatalogService.ListDatasources:output_type -> workbench.v1.NameList
-	4,  // 80: workbench.v1.CatalogService.ListRelations:output_type -> workbench.v1.NameList
-	44, // 81: workbench.v1.IngestService.Push:output_type -> workbench.v1.PushResp
-	59, // [59:82] is the sub-list for method output_type
-	36, // [36:59] is the sub-list for method input_type
-	36, // [36:36] is the sub-list for extension type_name
-	36, // [36:36] is the sub-list for extension extendee
-	0,  // [0:36] is the sub-list for field type_name
+	41, // 31: workbench.v1.TaskDetail.linked:type_name -> workbench.v1.LinkedTask
+	40, // 32: workbench.v1.TaskDetail.callout:type_name -> workbench.v1.CalloutResult
+	25, // 33: workbench.v1.FormField.options:type_name -> workbench.v1.KV
+	38, // 34: workbench.v1.TaskForm.fields:type_name -> workbench.v1.FormField
+	0,  // 35: workbench.v1.LinkedTask.status:type_name -> workbench.v1.TaskStatus
+	1,  // 36: workbench.v1.UpdatePriorityReq.priority:type_name -> workbench.v1.TaskPriority
+	8,  // 37: workbench.v1.TaskTypeService.CreateTaskType:input_type -> workbench.v1.CreateTaskTypeReq
+	9,  // 38: workbench.v1.TaskTypeService.ListTaskTypes:input_type -> workbench.v1.ListTaskTypesReq
+	12, // 39: workbench.v1.TaskTypeService.GetTaskType:input_type -> workbench.v1.GetTaskTypeReq
+	11, // 40: workbench.v1.TaskTypeService.ListTaskTypeVersions:input_type -> workbench.v1.TaskTypeKeyReq
+	11, // 41: workbench.v1.TaskTypeService.GetTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
+	17, // 42: workbench.v1.TaskTypeService.SaveTaskTypeDraft:input_type -> workbench.v1.SaveTaskTypeDraftReq
+	11, // 43: workbench.v1.TaskTypeService.DiscardTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
+	11, // 44: workbench.v1.TaskTypeService.ValidateTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
+	11, // 45: workbench.v1.TaskTypeService.PublishTaskTypeDraft:input_type -> workbench.v1.TaskTypeKeyReq
+	21, // 46: workbench.v1.TaskTypeService.TrialSql:input_type -> workbench.v1.TrialSqlReq
+	23, // 47: workbench.v1.TaskTypeService.PreviewCard:input_type -> workbench.v1.PreviewCardReq
+	30, // 48: workbench.v1.TaskService.ListTasks:input_type -> workbench.v1.ListTasksReq
+	32, // 49: workbench.v1.TaskService.GetTask:input_type -> workbench.v1.TaskIdReq
+	32, // 50: workbench.v1.TaskService.ClaimTask:input_type -> workbench.v1.TaskIdReq
+	32, // 51: workbench.v1.TaskService.StartProcessing:input_type -> workbench.v1.TaskIdReq
+	36, // 52: workbench.v1.TaskService.ActTask:input_type -> workbench.v1.ActTaskReq
+	37, // 53: workbench.v1.TaskService.CreateLinkedTask:input_type -> workbench.v1.CreateLinkedTaskReq
+	32, // 54: workbench.v1.TaskService.GetTaskForm:input_type -> workbench.v1.TaskIdReq
+	32, // 55: workbench.v1.TaskService.RetryCallout:input_type -> workbench.v1.TaskIdReq
+	42, // 56: workbench.v1.TaskService.TransferTask:input_type -> workbench.v1.TransferTaskReq
+	43, // 57: workbench.v1.TaskService.UpdatePriority:input_type -> workbench.v1.UpdatePriorityReq
+	2,  // 58: workbench.v1.CatalogService.ListDatasources:input_type -> workbench.v1.Empty
+	2,  // 59: workbench.v1.CatalogService.ListRelations:input_type -> workbench.v1.Empty
+	2,  // 60: workbench.v1.CatalogService.ListCallouts:input_type -> workbench.v1.Empty
+	44, // 61: workbench.v1.IngestService.Push:input_type -> workbench.v1.PushReq
+	16, // 62: workbench.v1.TaskTypeService.CreateTaskType:output_type -> workbench.v1.DraftResp
+	10, // 63: workbench.v1.TaskTypeService.ListTaskTypes:output_type -> workbench.v1.ListTaskTypesResp
+	14, // 64: workbench.v1.TaskTypeService.GetTaskType:output_type -> workbench.v1.GetTaskTypeResp
+	15, // 65: workbench.v1.TaskTypeService.ListTaskTypeVersions:output_type -> workbench.v1.ListVersionsResp
+	16, // 66: workbench.v1.TaskTypeService.GetTaskTypeDraft:output_type -> workbench.v1.DraftResp
+	18, // 67: workbench.v1.TaskTypeService.SaveTaskTypeDraft:output_type -> workbench.v1.SaveTaskTypeDraftResp
+	2,  // 68: workbench.v1.TaskTypeService.DiscardTaskTypeDraft:output_type -> workbench.v1.Empty
+	19, // 69: workbench.v1.TaskTypeService.ValidateTaskTypeDraft:output_type -> workbench.v1.ValidateResp
+	20, // 70: workbench.v1.TaskTypeService.PublishTaskTypeDraft:output_type -> workbench.v1.PublishResp
+	22, // 71: workbench.v1.TaskTypeService.TrialSql:output_type -> workbench.v1.TrialSqlResp
+	24, // 72: workbench.v1.TaskTypeService.PreviewCard:output_type -> workbench.v1.PreviewCardResp
+	31, // 73: workbench.v1.TaskService.ListTasks:output_type -> workbench.v1.ListTasksResp
+	35, // 74: workbench.v1.TaskService.GetTask:output_type -> workbench.v1.TaskDetail
+	28, // 75: workbench.v1.TaskService.ClaimTask:output_type -> workbench.v1.TaskSummary
+	28, // 76: workbench.v1.TaskService.StartProcessing:output_type -> workbench.v1.TaskSummary
+	28, // 77: workbench.v1.TaskService.ActTask:output_type -> workbench.v1.TaskSummary
+	28, // 78: workbench.v1.TaskService.CreateLinkedTask:output_type -> workbench.v1.TaskSummary
+	39, // 79: workbench.v1.TaskService.GetTaskForm:output_type -> workbench.v1.TaskForm
+	28, // 80: workbench.v1.TaskService.RetryCallout:output_type -> workbench.v1.TaskSummary
+	28, // 81: workbench.v1.TaskService.TransferTask:output_type -> workbench.v1.TaskSummary
+	28, // 82: workbench.v1.TaskService.UpdatePriority:output_type -> workbench.v1.TaskSummary
+	4,  // 83: workbench.v1.CatalogService.ListDatasources:output_type -> workbench.v1.NameList
+	4,  // 84: workbench.v1.CatalogService.ListRelations:output_type -> workbench.v1.NameList
+	4,  // 85: workbench.v1.CatalogService.ListCallouts:output_type -> workbench.v1.NameList
+	45, // 86: workbench.v1.IngestService.Push:output_type -> workbench.v1.PushResp
+	62, // [62:87] is the sub-list for method output_type
+	37, // [37:62] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_workbench_proto_init() }
@@ -3574,7 +3693,7 @@ func file_workbench_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_workbench_proto_rawDesc), len(file_workbench_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   43,
+			NumMessages:   44,
 			NumExtensions: 0,
 			NumServices:   4,
 		},

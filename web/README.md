@@ -30,7 +30,7 @@ Vite 把 `/byai_platform` 与 `/dev` 代理到 devgw（默认 `http://127.0.0.1:
 - `rm.alice@example.com`：我的任务中有 A1001（待审核）、A1002（已等待 48 小时，可升级：随机交给两位组长之一）；升级或转交后在「我经手的」里只读可见；
 - `lead@example.com`：我的任务中有 A1007（没有 RM，交给兜底人）；
 - `reviewer.dave@example.com` / `reviewer.erin@example.com`：「待认领」里有 A1003（超过 7 天，发到 VIP 审核群），先认领的人处理；认领后可以转交给别人或放回待认领；
-- 礼物申请：先推送一个信号（见下），`rm.alice` 点「申请礼物」提交，`coe.frank` / `coe.grace`（随机一人）点「审批」；驳回后回到 `rm.alice` 修改重提；
+- 礼物申请：先推送一个信号（见下），`rm.alice` 点「申请礼物」提交，`coe.frank` / `coe.grace`（随机一人）点「审批」；驳回后回到 `rm.alice` 修改重提；通过后自动建单（devgw 模拟 VipOps）。礼物套组含「拒绝」「超时」「故障」可以演示对应的异常；
 - `ops@example.com`：有 `task.admin`、`task_type.publish`，可以转交任意任务、发布任务类型。
 
 推送示例数据（`vip_moment` 是信号；把 `vip_moment` 换成 `vip_gift` 就是直接创建待提交的申请）：

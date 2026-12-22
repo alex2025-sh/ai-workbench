@@ -277,28 +277,38 @@ func (s *Store) record(ctx context.Context, session sqlx.Session, def *tasktype.
 			}
 		}
 	}
+	ob := s.outbox.WithSession(session)
+	var ids []uint64
+	add := func(kind, target, payload string) error {
+		key := fmt.Sprintf("%d:%d:%s:%s", to.ID, to.Version, kind, target)
+		if err := ob.Add(ctx, &model.Outbox{TaskId: uint64(to.ID), Kind: kind, Target: target, Payload: payload, IdemKey: key, NextAt: s.Now()}); err != nil {
+			return err
+		}
+		o, err := ob.FindOneByIdemKey(ctx, key)
+		if err == nil {
+			ids = append(ids, o.Id)
+		}
+		return err
+	}
+	if res.Callout != "" {
+		if err := add(notify.KindCallout, res.Callout, "{}"); err != nil {
+			return nil, err
+		}
+	}
 	if len(res.Notify) == 0 {
-		return nil, nil
+		return ids, nil
 	}
 	card := def.RenderCard(to.NodeID, to.BizKey, tasktype.DecodeValues(to.Fields), s.TaskURL(to.ID))
 	card.Fields = append(card.Fields, res.CardExtra...)
 	payload, _ := json.Marshal(card)
-	ob := s.outbox.WithSession(session)
-	var ids []uint64
 	for _, n := range res.Notify {
 		kind, target := notify.KindUser, n.User
 		if n.Chat != "" {
 			kind, target = notify.KindChat, n.Chat
 		}
-		key := fmt.Sprintf("%d:%d:%s:%s", to.ID, to.Version, kind, target)
-		if err := ob.Add(ctx, &model.Outbox{TaskId: uint64(to.ID), Kind: kind, Target: target, Payload: string(payload), IdemKey: key, NextAt: s.Now()}); err != nil {
+		if err := add(kind, target, string(payload)); err != nil {
 			return nil, err
 		}
-		o, err := ob.FindOneByIdemKey(ctx, key)
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, o.Id)
 	}
 	return ids, nil
 }
@@ -389,7 +399,7 @@ func toRow(t Task) *model.Task {
 	if len(t.Fields) == 0 {
 		r.Fields = "{}"
 	}
-	if len(t.Ext.Links) > 0 || len(t.Ext.Submitters) > 0 || t.Ext.ByAI {
+	if len(t.Ext.Links) > 0 || len(t.Ext.Submitters) > 0 || t.Ext.ByAI || t.Ext.Callout != nil {
 		ext, _ := json.Marshal(t.Ext)
 		r.Ext = sql.NullString{String: string(ext), Valid: true}
 	}

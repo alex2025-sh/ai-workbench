@@ -122,6 +122,8 @@ func Check(t *TaskType) []Issue {
 	approval := t.Approval()
 	if approval {
 		checkApproval(t, add)
+	} else if t.OnApproved != "" {
+		add("on_approved", "只有审批流可以配置通过后的外部调用")
 	}
 	ids := map[string]bool{}
 	for i, n := range t.Nodes {
@@ -206,7 +208,7 @@ func Check(t *TaskType) []Issue {
 	return out
 }
 
-// checkApproval 检查审批流的约束：只能由「通过」或「撤回」完结，内置动作只开放 transfer。
+// checkApproval 检查审批流的约束：只能由「通过」或提交节点的 close 完结，内置动作只开放 transfer 和 close。
 func checkApproval(t *TaskType, add func(path, format string, args ...any)) {
 	if t.Source.Kind != SourceAPI {
 		add("source.kind", "审批流的内容由提交人填写，数据源只能是 api")
@@ -223,7 +225,7 @@ func checkApproval(t *TaskType, add func(path, format string, args ...any)) {
 		p := fmt.Sprintf("nodes.%d", i)
 		allowed := []string{ActionApprove, ActionReject, ActionTransfer}
 		if i == 0 {
-			allowed = []string{ActionSubmit, ActionWithdraw, ActionTransfer}
+			allowed = []string{ActionSubmit, ActionClose, ActionTransfer}
 			if !n.Has(ActionSubmit) {
 				add(p+".actions", "审批流的第一个节点必须启用 submit")
 			}

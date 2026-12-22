@@ -22,6 +22,8 @@ type (
 		ListDatasources(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*NameList, error)
 		// 可用的业务关系（如 vip_rm）
 		ListRelations(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*NameList, error)
+		// 审批通过后可以调用的外部接口（任务类型的 on_approved）
+		ListCallouts(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*NameList, error)
 	}
 
 	defaultCatalogService struct {
@@ -45,4 +47,10 @@ func (m *defaultCatalogService) ListDatasources(ctx context.Context, in *Empty, 
 func (m *defaultCatalogService) ListRelations(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*NameList, error) {
 	client := pb.NewCatalogServiceClient(m.cli.Conn())
 	return client.ListRelations(ctx, in, opts...)
+}
+
+// 审批通过后可以调用的外部接口（任务类型的 on_approved）
+func (m *defaultCatalogService) ListCallouts(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*NameList, error) {
+	client := pb.NewCatalogServiceClient(m.cli.Conn())
+	return client.ListCallouts(ctx, in, opts...)
 }

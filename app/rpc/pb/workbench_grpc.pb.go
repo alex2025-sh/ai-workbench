@@ -546,6 +546,7 @@ const (
 	TaskService_ActTask_FullMethodName          = "/workbench.v1.TaskService/ActTask"
 	TaskService_CreateLinkedTask_FullMethodName = "/workbench.v1.TaskService/CreateLinkedTask"
 	TaskService_GetTaskForm_FullMethodName      = "/workbench.v1.TaskService/GetTaskForm"
+	TaskService_RetryCallout_FullMethodName     = "/workbench.v1.TaskService/RetryCallout"
 	TaskService_TransferTask_FullMethodName     = "/workbench.v1.TaskService/TransferTask"
 	TaskService_UpdatePriority_FullMethodName   = "/workbench.v1.TaskService/UpdatePriority"
 )
@@ -564,13 +565,15 @@ type TaskServiceClient interface {
 	ClaimTask(ctx context.Context, in *TaskIdReq, opts ...grpc.CallOption) (*TaskSummary, error)
 	// 开始处理
 	StartProcessing(ctx context.Context, in *TaskIdReq, opts ...grpc.CallOption) (*TaskSummary, error)
-	// 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、withdraw、approve、reject（link 在前端打开，不经过后端）
+	// 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、approve、reject（link 在前端打开，不经过后端）
 	ActTask(ctx context.Context, in *ActTaskReq, opts ...grpc.CallOption) (*TaskSummary, error)
 	// 从任务发起一个关联的审批流任务（节点启用了 create_task）。处理人发起时直接提交到审批节点；
 	// by_ai 时停在提交节点，等处理人确认后再提交
 	CreateLinkedTask(ctx context.Context, in *CreateLinkedTaskReq, opts ...grpc.CallOption) (*TaskSummary, error)
 	// 前端插件的表单内容：发起时是新任务的字段与默认值，提交、审批时是当前任务的内容
 	GetTaskForm(ctx context.Context, in *TaskIdReq, opts ...grpc.CallOption) (*TaskForm, error)
+	// 原样重试审批通过后失败的外部调用（最后一级审批人或 task.admin）
+	RetryCallout(ctx context.Context, in *TaskIdReq, opts ...grpc.CallOption) (*TaskSummary, error)
 	// 转交：同一节点内交给另一个人，或放回待认领（只限认领节点）。处理人（节点启用了 transfer）或 task.admin，必须写原因
 	TransferTask(ctx context.Context, in *TransferTaskReq, opts ...grpc.CallOption) (*TaskSummary, error)
 	// 调整优先级（处理人或 task.admin）
@@ -655,6 +658,16 @@ func (c *taskServiceClient) GetTaskForm(ctx context.Context, in *TaskIdReq, opts
 	return out, nil
 }
 
+func (c *taskServiceClient) RetryCallout(ctx context.Context, in *TaskIdReq, opts ...grpc.CallOption) (*TaskSummary, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TaskSummary)
+	err := c.cc.Invoke(ctx, TaskService_RetryCallout_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *taskServiceClient) TransferTask(ctx context.Context, in *TransferTaskReq, opts ...grpc.CallOption) (*TaskSummary, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(TaskSummary)
@@ -689,13 +702,15 @@ type TaskServiceServer interface {
 	ClaimTask(context.Context, *TaskIdReq) (*TaskSummary, error)
 	// 开始处理
 	StartProcessing(context.Context, *TaskIdReq) (*TaskSummary, error)
-	// 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、withdraw、approve、reject（link 在前端打开，不经过后端）
+	// 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、approve、reject（link 在前端打开，不经过后端）
 	ActTask(context.Context, *ActTaskReq) (*TaskSummary, error)
 	// 从任务发起一个关联的审批流任务（节点启用了 create_task）。处理人发起时直接提交到审批节点；
 	// by_ai 时停在提交节点，等处理人确认后再提交
 	CreateLinkedTask(context.Context, *CreateLinkedTaskReq) (*TaskSummary, error)
 	// 前端插件的表单内容：发起时是新任务的字段与默认值，提交、审批时是当前任务的内容
 	GetTaskForm(context.Context, *TaskIdReq) (*TaskForm, error)
+	// 原样重试审批通过后失败的外部调用（最后一级审批人或 task.admin）
+	RetryCallout(context.Context, *TaskIdReq) (*TaskSummary, error)
 	// 转交：同一节点内交给另一个人，或放回待认领（只限认领节点）。处理人（节点启用了 transfer）或 task.admin，必须写原因
 	TransferTask(context.Context, *TransferTaskReq) (*TaskSummary, error)
 	// 调整优先级（处理人或 task.admin）
@@ -730,6 +745,9 @@ func (UnimplementedTaskServiceServer) CreateLinkedTask(context.Context, *CreateL
 }
 func (UnimplementedTaskServiceServer) GetTaskForm(context.Context, *TaskIdReq) (*TaskForm, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetTaskForm not implemented")
+}
+func (UnimplementedTaskServiceServer) RetryCallout(context.Context, *TaskIdReq) (*TaskSummary, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RetryCallout not implemented")
 }
 func (UnimplementedTaskServiceServer) TransferTask(context.Context, *TransferTaskReq) (*TaskSummary, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method TransferTask not implemented")
@@ -884,6 +902,24 @@ func _TaskService_GetTaskForm_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TaskService_RetryCallout_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TaskIdReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).RetryCallout(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_RetryCallout_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).RetryCallout(ctx, req.(*TaskIdReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _TaskService_TransferTask_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(TransferTaskReq)
 	if err := dec(in); err != nil {
@@ -956,6 +992,10 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _TaskService_GetTaskForm_Handler,
 		},
 		{
+			MethodName: "RetryCallout",
+			Handler:    _TaskService_RetryCallout_Handler,
+		},
+		{
 			MethodName: "TransferTask",
 			Handler:    _TaskService_TransferTask_Handler,
 		},
@@ -971,6 +1011,7 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 const (
 	CatalogService_ListDatasources_FullMethodName = "/workbench.v1.CatalogService/ListDatasources"
 	CatalogService_ListRelations_FullMethodName   = "/workbench.v1.CatalogService/ListRelations"
+	CatalogService_ListCallouts_FullMethodName    = "/workbench.v1.CatalogService/ListCallouts"
 )
 
 // CatalogServiceClient is the client API for CatalogService service.
@@ -983,6 +1024,8 @@ type CatalogServiceClient interface {
 	ListDatasources(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*NameList, error)
 	// 可用的业务关系（如 vip_rm）
 	ListRelations(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*NameList, error)
+	// 审批通过后可以调用的外部接口（任务类型的 on_approved）
+	ListCallouts(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*NameList, error)
 }
 
 type catalogServiceClient struct {
@@ -1013,6 +1056,16 @@ func (c *catalogServiceClient) ListRelations(ctx context.Context, in *Empty, opt
 	return out, nil
 }
 
+func (c *catalogServiceClient) ListCallouts(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*NameList, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(NameList)
+	err := c.cc.Invoke(ctx, CatalogService_ListCallouts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CatalogServiceServer is the server API for CatalogService service.
 // All implementations must embed UnimplementedCatalogServiceServer
 // for forward compatibility.
@@ -1023,6 +1076,8 @@ type CatalogServiceServer interface {
 	ListDatasources(context.Context, *Empty) (*NameList, error)
 	// 可用的业务关系（如 vip_rm）
 	ListRelations(context.Context, *Empty) (*NameList, error)
+	// 审批通过后可以调用的外部接口（任务类型的 on_approved）
+	ListCallouts(context.Context, *Empty) (*NameList, error)
 	mustEmbedUnimplementedCatalogServiceServer()
 }
 
@@ -1038,6 +1093,9 @@ func (UnimplementedCatalogServiceServer) ListDatasources(context.Context, *Empty
 }
 func (UnimplementedCatalogServiceServer) ListRelations(context.Context, *Empty) (*NameList, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListRelations not implemented")
+}
+func (UnimplementedCatalogServiceServer) ListCallouts(context.Context, *Empty) (*NameList, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListCallouts not implemented")
 }
 func (UnimplementedCatalogServiceServer) mustEmbedUnimplementedCatalogServiceServer() {}
 func (UnimplementedCatalogServiceServer) testEmbeddedByValue()                        {}
@@ -1096,6 +1154,24 @@ func _CatalogService_ListRelations_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CatalogService_ListCallouts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CatalogServiceServer).ListCallouts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CatalogService_ListCallouts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CatalogServiceServer).ListCallouts(ctx, req.(*Empty))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CatalogService_ServiceDesc is the grpc.ServiceDesc for CatalogService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1110,6 +1186,10 @@ var CatalogService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListRelations",
 			Handler:    _CatalogService_ListRelations_Handler,
+		},
+		{
+			MethodName: "ListCallouts",
+			Handler:    _CatalogService_ListCallouts_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

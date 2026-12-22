@@ -14,7 +14,7 @@ const (
 	ResolutionNoResponse Resolution = "no_response" // no_response：无需响应 / 不再跟进
 	ResolutionAutoClosed Resolution = "auto_closed" // 数据源里的 key 消失
 	ResolutionApproved   Resolution = "approved"    // 审批流：最后一级通过
-	ResolutionWithdrawn  Resolution = "withdrawn"   // 审批流：提交人撤回，不再申请
+	ResolutionClosed     Resolution = "closed"      // 审批流：处理人在提交节点关闭，不申请了
 )
 
 // Task 是任务。任务行就是流程状态的唯一事实来源。
@@ -45,7 +45,25 @@ type Ext struct {
 	Links      []Link   `json:"links,omitempty"`      // 关联任务，两边都记
 	Submitters []string `json:"submitters,omitempty"` // 审批流：提交过的人，最后一个是最近一次；他们不能审批
 	ByAI       bool     `json:"by_ai,omitempty"`      // 由 AI 代为创建，处理人确认后才提交
+	Callout    *Callout `json:"callout,omitempty"`    // 审批通过后的外部调用
 }
+
+// Callout 是审批通过后外部调用的状态与结果。
+type Callout struct {
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	ExternalID string `json:"external_id,omitempty"` // 对方返回的单号
+	Error      string `json:"error,omitempty"`
+	// Uncertain 只在失败时有意义：对方没有明确拒绝（一直超时或出错），事情可能已经做成了，重新申请前要先核对。
+	Uncertain bool `json:"uncertain,omitempty"`
+}
+
+// 外部调用的状态。
+const (
+	CalloutPending   = "pending"   // 执行中，含自动重试
+	CalloutSucceeded = "succeeded" // 成功
+	CalloutFailed    = "failed"    // 对方明确拒绝，或重试次数用完
+)
 
 // Link 是一个关联任务。关联只用于展示和跳转，两个任务的状态互不影响。
 type Link struct {

@@ -23,6 +23,8 @@ type TaskType struct {
 	Fields      []Field `json:"fields"`
 	Card        Card    `json:"card"`
 	Nodes       []Node  `json:"nodes"`
+	// OnApproved 只用于审批流：最后一级通过后自动调用的外部接口，如 vipops.create_gift_job（见 internal/callout）。
+	OnApproved string `json:"on_approved,omitempty"`
 }
 
 // 数据源类型。
@@ -84,7 +86,7 @@ type Card struct {
 
 // 节点上可启用的动作。
 const (
-	ActionClose      = "close"       // 已处理，任务完结
+	ActionClose      = "close"       // 已处理，任务完结；审批流的提交节点上表示不申请了，必须写原因
 	ActionNoResponse = "no_response" // 无需响应，任务完结
 	ActionSnooze     = "snooze"      // 推迟，到期回到待处理并重新通知
 	ActionLink       = "link"        // 打开业务系统链接，不改变状态
@@ -93,14 +95,13 @@ const (
 	ActionCreateTask = "create_task" // 发起一个关联的审批流任务，不改变当前任务的状态
 
 	// 以下只用于审批流（见 TaskType.Approval）。
-	ActionSubmit   = "submit"   // 第一个节点：填写内容并提交，进入下一个节点
-	ActionWithdraw = "withdraw" // 第一个节点：不申请了，任务完结
-	ActionApprove  = "approve"  // 审批节点：通过，进入下一个节点；最后一个节点通过后任务完结
-	ActionReject   = "reject"   // 审批节点：驳回，回到第一个节点，由上次提交的人修改后重新提交
+	ActionSubmit  = "submit"  // 第一个节点：填写内容并提交，进入下一个节点
+	ActionApprove = "approve" // 审批节点：通过，进入下一个节点；最后一个节点通过后任务完结
+	ActionReject  = "reject"  // 审批节点：驳回，回到第一个节点，由上次提交的人修改后重新提交
 )
 
 // Actions 是全部动作，按显示顺序排列。
-var Actions = []string{ActionSubmit, ActionApprove, ActionReject, ActionWithdraw, ActionCreateTask,
+var Actions = []string{ActionSubmit, ActionApprove, ActionReject, ActionCreateTask,
 	ActionClose, ActionNoResponse, ActionSnooze, ActionLink, ActionEscalate, ActionTransfer}
 
 // Node 是一个人工节点。节点按数组顺序组成升级链，escalate 移到下一个。
@@ -123,7 +124,7 @@ type Create struct {
 }
 
 // PluginActions 是在前端插件里完成的动作：任务上只显示一个打开插件的按钮，具体动作由插件调用接口执行。
-var PluginActions = []string{ActionSubmit, ActionWithdraw, ActionApprove, ActionReject, ActionCreateTask}
+var PluginActions = []string{ActionSubmit, ActionApprove, ActionReject, ActionCreateTask}
 
 // Plugin 是节点上打开前端插件的按钮。
 type Plugin struct {
@@ -148,8 +149,8 @@ type EventPolicy struct {
 
 // Approval 报告任务类型是否为审批流：第一个节点提交，后面的节点逐级审批。
 //
-// 审批流的任务本身就是申请记录：字段由提交人填写，审批结束任务就结束。因此它只能由「通过」或「撤回」完结，
-// 不接受数据源的 close，内置动作只能启用 transfer（见 Check）。
+// 审批流的任务本身就是申请记录：字段由提交人填写，审批结束任务就结束。因此它只能由「通过」或提交节点上的 close 完结，
+// 不接受数据源的 close，内置动作只能启用 transfer 和 close（见 Check）。
 func (t *TaskType) Approval() bool {
 	for _, n := range t.Nodes {
 		if n.approval() {
@@ -160,7 +161,7 @@ func (t *TaskType) Approval() bool {
 }
 
 func (n Node) approval() bool {
-	return n.Has(ActionSubmit) || n.Has(ActionWithdraw) || n.Has(ActionApprove) || n.Has(ActionReject)
+	return n.Has(ActionSubmit) || n.Has(ActionApprove) || n.Has(ActionReject)
 }
 
 // DefaultSnooze 是节点没有配置推迟时长时的选项。

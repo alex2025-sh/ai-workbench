@@ -27,7 +27,8 @@
 | 新版本对在途任务 | 在途任务按创建时的版本走完节点链；数据源扫描与字段刷新用最新版本 |
 | 发布 | 直接发布，靠 `task_type.publish` 权限控制；审批平台接入放二期 |
 | SQL | 前期由研发编写或配置；平台只开放只读从库连接，执行时只读事务、超时、行数限制 |
-| 审批流 | 任务本身就是申请记录，不建业务表；最后一级通过后任务就结束，不调用业务系统、不跟踪后续结果。只能由「通过」或「撤回」完结：不接受推送 close，内置动作只开放 `transfer` |
+| 审批流 | 任务本身就是申请记录，不建业务表；最后一级通过后任务就结束。提交后不能撤回；不想申请的由处理人在提交节点关闭（必须写原因）。不接受推送 close，内置动作只开放 `transfer` 与提交节点的 `close` |
+| 通过后的外部调用 | 任务类型的 `on_approved` 指定；经 outbox 执行，失败自动重试，明确拒绝或次数用完时通知提交人与审批人，审批人可以原样重试。任务不因此重新打开，内容有错就重新申请 |
 | 关联任务 | 信号任务用 `create_task` 发起审批流任务，两边在 `task.ext` 里互相记录；只用于展示和跳转，状态互不影响 |
 | AI 代建 | 任务停在提交节点并标记「AI 创建」，由处理人核对后提交；AI 不能替人提交 |
 | 前端插件 | 申请、审批的界面由前端插件渲染，后端按节点配置下发启动参数 `launch`，不解释业务内容 |
@@ -52,7 +53,8 @@
 | submit | 审批流第一个节点的处理人 | 未完结 | 写入内容、记录提交人，进入审批节点 |
 | approve | 审批节点的处理人（不能是提交过的人） | 未完结 | 进入下一个节点；最后一个节点 → solved(`approved`)，通知提交人 |
 | reject | 审批节点的处理人，必须写原因 | 未完结 | 回到第一个节点，pending，交给上次提交的人并通知 |
-| withdraw | 审批流第一个节点的处理人 | 未完结 | solved(`withdrawn`) |
+| close（审批流） | 提交节点的处理人，必须写原因 | 未完结 | solved(`closed`) |
+| 外部调用完成 / 失败 / 重试 | outbox、最后一级审批人或 `task.admin` | solved(`approved`) | 只改 `ext.callout`，状态不变 |
 | create_task | 处理人 | 未完结 | 同一事务里创建并提交关联任务；当前任务只追加关联 |
 | key 消失 | 数据源（审批流拒绝） | 任意 | 未完结的 → solved(`auto_closed`)；解除跟踪 |
 | 转交 | 处理人（节点启用 `transfer`）或 `task.admin`，必须写原因 | 未完结 | 交给某人 → pending 并私聊新处理人；放回待认领（只限认领节点）→ unassigned 并重新通知群；节点不变 |
@@ -80,10 +82,10 @@ ticker：xxl-job 每分钟触发 `wb-ticker`，做三件事：到期的 SQL 数�
 | 表 | 用途 |
 | --- | --- |
 | `task_type` / `task_type_version` | 任务类型与草稿 / 已发布版本（不可变） |
-| `task` | 任务与流程状态；`track_key` + 唯一索引保证同一 key 只有一个跟踪中的任务；`remind_at` 是待认领的再次提醒时间；`ext`（JSON）放不参与查询的扩展信息：关联任务、审批流的提交人、是否由 AI 创建 |
+| `task` | 任务与流程状态；`track_key` + 唯一索引保证同一 key 只有一个跟踪中的任务；`remind_at` 是待认领的再次提醒时间；`ext`（JSON）放不参与查询的扩展信息：关联任务、审批流的提交人、是否由 AI 创建、外部调用的结果 |
 | `task_event` | 任务历史 |
 | `task_participant` | 经手人（转走后仍能只读查看） |
-| `outbox` | 待投递的 Lark 通知（`lark_user` 私聊、`lark_chat` 发群） |
+| `outbox` | 待投递的 Lark 通知（`lark_user` 私聊、`lark_chat` 发群）与外部调用（`callout`） |
 | `source_state` | SQL 来源的调度与上一次结果 |
 
 数据源连接与业务关系是服务配置，不入库。
@@ -95,8 +97,8 @@ ticker：xxl-job 每分钟触发 `wb-ticker`，做三件事：到期的 SQL 数�
 | 服务 | 方法 |
 | --- | --- |
 | TaskTypeService | CreateTaskType、ListTaskTypes、GetTaskType（含数据源状态）、ListTaskTypeVersions、GetTaskTypeDraft、SaveTaskTypeDraft、DiscardTaskTypeDraft、ValidateTaskTypeDraft、PublishTaskTypeDraft、TrialSql、PreviewCard |
-| TaskService | ListTasks（mine / claimable / involved）、GetTask、ClaimTask、StartProcessing、ActTask、CreateLinkedTask、GetTaskForm、TransferTask、UpdatePriority |
-| CatalogService | ListDatasources、ListRelations |
+| TaskService | ListTasks（mine / claimable / involved）、GetTask、ClaimTask、StartProcessing、ActTask、CreateLinkedTask、GetTaskForm、RetryCallout、TransferTask、UpdatePriority |
+| CatalogService | ListDatasources、ListRelations、ListCallouts |
 | IngestService | Push |
 
 接口级权限（BSP，本地见 `deploy/mock/permissions.yaml`）：`task.admin`（查看与转交任意任务、调整优先级）、`task_type.publish`。任务的查看权限：当前处理人、经手人、`task.admin`；待认领的任务所有人可见。
@@ -110,6 +112,8 @@ ticker：xxl-job 每分钟触发 `wb-ticker`，做三件事：到期的 SQL 数�
 | `internal/source` | SQL 来源（只读查询、结果集对比）与推送 |
 | `internal/assign` | 分配器（`Resolver`：relation / pool / claim）、业务关系（`Relations`，本地 mock）、选择策略（`Picker`：random） |
 | `internal/notify` | outbox 投递、Lark（本地 mock，打到日志） |
+| `internal/callout` | 审批通过后的外部调用：注册表、执行与结果 |
+| `integrations/` | 各业务系统的适配器（VipOps 建单，接口约定待确认） |
 | `internal/registry` | 草稿、校验（含引用检查）、发布、版本 |
 | `internal/ticker` | xxl-job 调度入口 |
 | `internal/bootstrap` | 组装（app/rpc、app/worker、wbctl 与端到端测试共用） |

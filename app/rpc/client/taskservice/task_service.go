@@ -16,6 +16,7 @@ import (
 type (
 	ActTaskReq          = pb.ActTaskReq
 	ActionOption        = pb.ActionOption
+	CalloutResult       = pb.CalloutResult
 	Card                = pb.Card
 	CreateLinkedTaskReq = pb.CreateLinkedTaskReq
 	FormField           = pb.FormField
@@ -43,12 +44,14 @@ type (
 		ClaimTask(ctx context.Context, in *TaskIdReq, opts ...grpc.CallOption) (*TaskSummary, error)
 		// 开始处理
 		StartProcessing(ctx context.Context, in *TaskIdReq, opts ...grpc.CallOption) (*TaskSummary, error)
-		// 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、withdraw、approve、reject（link 在前端打开，不经过后端）
+		// 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、approve、reject（link 在前端打开，不经过后端）
 		ActTask(ctx context.Context, in *ActTaskReq, opts ...grpc.CallOption) (*TaskSummary, error)
 		// 从任务发起一个关联的审批流任务（节点启用了 create_task）。处理人发起时直接提交到审批节点；
 		CreateLinkedTask(ctx context.Context, in *CreateLinkedTaskReq, opts ...grpc.CallOption) (*TaskSummary, error)
 		// 前端插件的表单内容：发起时是新任务的字段与默认值，提交、审批时是当前任务的内容
 		GetTaskForm(ctx context.Context, in *TaskIdReq, opts ...grpc.CallOption) (*TaskForm, error)
+		// 原样重试审批通过后失败的外部调用（最后一级审批人或 task.admin）
+		RetryCallout(ctx context.Context, in *TaskIdReq, opts ...grpc.CallOption) (*TaskSummary, error)
 		// 转交：同一节点内交给另一个人，或放回待认领（只限认领节点）。处理人（节点启用了 transfer）或 task.admin，必须写原因
 		TransferTask(ctx context.Context, in *TransferTaskReq, opts ...grpc.CallOption) (*TaskSummary, error)
 		// 调整优先级（处理人或 task.admin）
@@ -90,7 +93,7 @@ func (m *defaultTaskService) StartProcessing(ctx context.Context, in *TaskIdReq,
 	return client.StartProcessing(ctx, in, opts...)
 }
 
-// 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、withdraw、approve、reject（link 在前端打开，不经过后端）
+// 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、approve、reject（link 在前端打开，不经过后端）
 func (m *defaultTaskService) ActTask(ctx context.Context, in *ActTaskReq, opts ...grpc.CallOption) (*TaskSummary, error) {
 	client := pb.NewTaskServiceClient(m.cli.Conn())
 	return client.ActTask(ctx, in, opts...)
@@ -106,6 +109,12 @@ func (m *defaultTaskService) CreateLinkedTask(ctx context.Context, in *CreateLin
 func (m *defaultTaskService) GetTaskForm(ctx context.Context, in *TaskIdReq, opts ...grpc.CallOption) (*TaskForm, error) {
 	client := pb.NewTaskServiceClient(m.cli.Conn())
 	return client.GetTaskForm(ctx, in, opts...)
+}
+
+// 原样重试审批通过后失败的外部调用（最后一级审批人或 task.admin）
+func (m *defaultTaskService) RetryCallout(ctx context.Context, in *TaskIdReq, opts ...grpc.CallOption) (*TaskSummary, error) {
+	client := pb.NewTaskServiceClient(m.cli.Conn())
+	return client.RetryCallout(ctx, in, opts...)
 }
 
 // 转交：同一节点内交给另一个人，或放回待认领（只限认领节点）。处理人（节点启用了 transfer）或 task.admin，必须写原因

@@ -22,7 +22,7 @@ const H = 96;
 const GAP = 70;
 const TERMINAL = 64;
 
-const actionText: Record<string, string> = { close: '已处理', no_response: '无需处理', snooze: '推迟', link: '链接', escalate: '升级', transfer: '转交', create_task: '发起关联任务', submit: '提交', withdraw: '撤回', approve: '通过', reject: '驳回' };
+const actionText: Record<string, string> = { close: '已处理', no_response: '无需处理', snooze: '推迟', link: '链接', escalate: '升级', transfer: '转交', create_task: '发起关联任务', submit: '提交', approve: '通过', reject: '驳回' };
 
 interface Data extends Record<string, unknown> {
   node?: ChainNode;
@@ -97,13 +97,16 @@ function ChainBox({ data }: NodeProps) {
       <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
         {n.actions.map((a) => (
           <Tag key={a} style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '18px' }}>
-            {actionText[a] ?? a}
+            {textOf(n, a)}
           </Tag>
         ))}
       </div>
     </div>
   );
 }
+
+/** 审批流提交节点上的 close 是「不申请了」，不是「已处理」。 */
+const textOf = (n: ChainNode, a: string) => (a === 'close' && n.actions.includes('submit') ? '关闭' : actionText[a] ?? a);
 
 const nodeTypes = { chain: ChainBox };
 
@@ -150,7 +153,7 @@ export function ChainCanvas(props: {
         out.push({ id: `e-${n.id}-back`, source: n.id, sourceHandle: 'back', target: list[0].id, targetHandle: 'redo', type: 'smoothstep', label: '驳回',
           markerEnd: arrow('#ff4d4f'), style: { stroke: '#ff4d4f', strokeDasharray: '4 3' }, labelStyle: { fill: '#cf1322', fontSize: 12 } });
       }
-      const ends = n.actions.filter((a) => ['close', 'no_response', 'withdraw'].includes(a) || (a === 'approve' && !next)).map((a) => actionText[a]);
+      const ends = n.actions.filter((a) => ['close', 'no_response'].includes(a) || (a === 'approve' && !next)).map((a) => textOf(n, a));
       if (ends.length > 0) {
         out.push({ id: `e-${n.id}-end`, source: n.id, sourceHandle: 'done', target: '__end', targetHandle: 'done', type: 'smoothstep',
           label: ends.join(' / '), markerEnd: arrow('#52c41a'), style: { stroke: '#52c41a' }, labelStyle: { fill: '#389e0d', fontSize: 12 },

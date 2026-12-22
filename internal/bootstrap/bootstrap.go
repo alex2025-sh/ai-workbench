@@ -9,7 +9,9 @@ import (
 
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 
+	"github.com/alex2025-sh/ai-workbench/integrations/vipops"
 	"github.com/alex2025-sh/ai-workbench/internal/assign"
+	"github.com/alex2025-sh/ai-workbench/internal/callout"
 	"github.com/alex2025-sh/ai-workbench/internal/directory"
 	"github.com/alex2025-sh/ai-workbench/internal/model"
 	"github.com/alex2025-sh/ai-workbench/internal/notify"
@@ -26,6 +28,7 @@ type Config struct {
 	Datasources     map[string]string `json:",optional"`
 	RelationsFile   string            `json:",optional"` // 本地业务关系表（如 deploy/mock/vip_rm.yaml）
 	PermissionsFile string            `json:",optional"` // 本地接口级权限（如 deploy/mock/permissions.yaml）
+	VipOps          vipops.Config     `json:",optional"` // 礼物建单；BaseURL 为空时不注册
 	WebBase         string            `json:",optional"` // 工作台地址，Lark 卡片的「在工作台处理」按钮指向 WebBase/tasks/:id
 }
 
@@ -54,6 +57,7 @@ type Services struct {
 	Lark        *notify.Mock
 	Notify      *notify.Dispatcher
 	Ticker      *ticker.Ticker
+	Callouts    callout.Registry // 审批通过后可以调用的外部接口
 }
 
 // Build 组装全部组件。now 为 nil 时使用系统时钟。
@@ -90,9 +94,14 @@ func Build(c Config, now func() time.Time) (*Services, error) {
 		s.Authz = p
 	}
 	s.Assign = assign.New(s.Relations)
+	s.Callouts = callout.Registry{}
+	if c.VipOps.BaseURL != "" {
+		s.Callouts.Register(vipops.NewCreateGiftJob(c.VipOps))
+	}
 	s.Registry = registry.New(conn, refs{s})
 	s.Notify = &notify.Dispatcher{Outbox: model.NewOutboxModel(conn), Sender: s.Lark, Now: now}
 	s.Tasks = task.NewStore(conn, s.Registry, s.Notify, now)
+	s.Notify.Callouts = &callout.Runner{Registry: s.Callouts, Tasks: s.Tasks}
 	if c.WebBase != "" {
 		base := strings.TrimSuffix(c.WebBase, "/")
 		s.Tasks.TaskURL = func(id int64) string { return fmt.Sprintf("%s/tasks/%d", base, id) }
@@ -107,6 +116,13 @@ func Build(c Config, now func() time.Time) (*Services, error) {
 type refs struct{ s *Services }
 
 func (r refs) DatasourceExists(name string) bool { return r.s.Datasources.Exists(name) }
+func (r refs) CalloutFields(name string) ([]string, bool) {
+	c, ok := r.s.Callouts[name]
+	if !ok {
+		return nil, false
+	}
+	return c.Fields(), true
+}
 func (r refs) RelationExists(name string) bool {
 	for _, n := range r.s.Relations.Names() {
 		if n == name {

@@ -31,6 +31,11 @@ const (
 	EvRemind   EventKind = "reminded"    // 待认领超过 remind_after，再提醒一次群
 	EvGone     EventKind = "gone"        // 数据源里的 key 消失
 	EvPriority EventKind = "priority"    // 调整优先级
+
+	// 审批通过后的外部调用，发生在已完结的任务上，只改 ext.callout，不改状态。
+	EvCalloutDone  EventKind = "callout_done"
+	EvCalloutFail  EventKind = "callout_failed"
+	EvCalloutRetry EventKind = "callout_retry" // 审批人或 task.admin 原样重试
 )
 
 // Event 是一次状态转移的输入。需要 IO 的部分（下一个节点的处理人）由调用方事先求好放进来，
@@ -50,6 +55,8 @@ type Event struct {
 
 	Fields        json.RawMessage // EvAct submit：提交的全部字段（已合并、已校验）
 	Created       int64           // EvAct create_task：新建的任务
+	ExternalID    string          // EvCalloutDone：对方的单号
+	Uncertain     bool            // EvCalloutFail：不确定对方是否已经处理，原因在 Note
 	ExpectVersion int64           // 非零时要求任务版本没变：审批人看到的内容就是现在的内容
 }
 
@@ -66,6 +73,7 @@ type Result struct {
 	Participant string // 成为经手人的用户（转走后仍能只读查看）
 	Detail      map[string]any
 	CardExtra   []tasktype.KV // 附加在通知卡片上的内容，如驳回原因
+	Callout     string        // 要执行的外部调用（写入 outbox，提交后执行）
 }
 
 // Apply 计算一次状态转移。def 是任务固定的任务类型版本。
@@ -85,6 +93,9 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 		return Result{}, ErrStale
 	}
 	approval := def.Approval()
+	if ev.Kind == EvCalloutDone || ev.Kind == EvCalloutFail || ev.Kind == EvCalloutRetry {
+		return callout(&cur, ev)
+	}
 	if cur.Status.IsTerminal() && ev.Kind != EvGone {
 		return Result{}, fmt.Errorf("%w: task is closed", ErrState)
 	}
@@ -129,6 +140,12 @@ func Apply(def *tasktype.TaskType, t *Task, ev Event) (Result, error) {
 			r := ResolutionHandled
 			if ev.Action == tasktype.ActionNoResponse {
 				r = ResolutionNoResponse
+			}
+			if approval {
+				if ev.Note == "" {
+					return Result{}, fmt.Errorf("%w: 请填写关闭原因", ErrState)
+				}
+				r = ResolutionClosed
 			}
 			closeTask(&cur, r, ev.Now)
 		case tasktype.ActionSnooze:
@@ -240,7 +257,7 @@ func canReview(n tasktype.Node, ext Ext, user string) error {
 	return nil
 }
 
-// review 处理审批流的动作：submit / withdraw / approve / reject。
+// review 处理审批流的动作：submit / approve / reject。
 func review(def *tasktype.TaskType, node tasktype.Node, cur *Task, ev Event, res *Result) error {
 	first := def.Nodes[0]
 	advance := func() error {
@@ -263,9 +280,6 @@ func review(def *tasktype.TaskType, node tasktype.Node, cur *Task, ev Event, res
 		cur.Fields = ev.Fields
 		cur.Ext.Submitters = append(slices.DeleteFunc(slices.Clone(cur.Ext.Submitters), func(u string) bool { return u == ev.Actor }), ev.Actor)
 		return advance()
-	case tasktype.ActionWithdraw:
-		closeTask(cur, ResolutionWithdrawn, ev.Now)
-		return nil
 	case tasktype.ActionApprove:
 		if err := canReview(node, cur.Ext, ev.Actor); err != nil {
 			return err
@@ -274,6 +288,10 @@ func review(def *tasktype.TaskType, node tasktype.Node, cur *Task, ev Event, res
 			return advance()
 		}
 		closeTask(cur, ResolutionApproved, ev.Now)
+		if def.OnApproved != "" {
+			cur.Ext.Callout = &Callout{Name: def.OnApproved, Status: CalloutPending}
+			res.Callout = def.OnApproved
+		}
 		if first.Lark {
 			res.Notify = append(res.Notify, Notify{User: lastSubmitter(*cur)})
 			res.CardExtra = []tasktype.KV{{Label: "审批结果", Value: "已通过"}}
@@ -292,6 +310,46 @@ func review(def *tasktype.TaskType, node tasktype.Node, cur *Task, ev Event, res
 		return nil
 	}
 	return fmt.Errorf("task: unknown action %q", ev.Action)
+}
+
+// callout 处理外部调用的结果与重试。任务已经完结，状态与处理人（最后一级审批人）都不变。
+func callout(cur *Task, ev Event) (Result, error) {
+	if cur.Ext.Callout == nil {
+		return Result{}, fmt.Errorf("%w: the task has no callout", ErrState)
+	}
+	c := *cur.Ext.Callout
+	res := Result{Detail: map[string]any{"callout": c.Name}}
+	want := CalloutPending
+	if ev.Kind == EvCalloutRetry {
+		want = CalloutFailed
+	}
+	if c.Status != want {
+		return Result{}, fmt.Errorf("%w: the callout is %s", ErrState, c.Status)
+	}
+	switch ev.Kind {
+	case EvCalloutDone:
+		c = Callout{Name: c.Name, Status: CalloutSucceeded, ExternalID: ev.ExternalID}
+		res.Detail["external_id"] = ev.ExternalID
+	case EvCalloutFail:
+		c = Callout{Name: c.Name, Status: CalloutFailed, Error: ev.Note, Uncertain: ev.Uncertain}
+		res.Detail["note"] = ev.Note
+		if ev.Uncertain {
+			res.Detail["uncertain"] = true
+		}
+		// 必须有人处理，所以不看节点的 lark 开关，提交人和审批人都通知
+		res.Notify = []Notify{{User: lastSubmitter(*cur)}, {User: cur.AssigneeID}}
+		res.CardExtra = []tasktype.KV{{Label: "建单结果", Value: "失败：" + ev.Note}}
+	case EvCalloutRetry:
+		if !ev.Admin && (ev.Actor == "" || ev.Actor != cur.AssigneeID) {
+			return Result{}, ErrForbidden
+		}
+		c = Callout{Name: c.Name, Status: CalloutPending}
+		res.Callout = c.Name
+	}
+	cur.Ext.Callout = &c
+	cur.Version++
+	res.Task = *cur
+	return res, nil
 }
 
 func lastSubmitter(t Task) string { return t.Ext.Submitters[len(t.Ext.Submitters)-1] }

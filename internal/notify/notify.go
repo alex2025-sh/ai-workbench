@@ -22,6 +22,8 @@ import (
 const (
 	KindUser = "lark_user" // 私聊发给一个人（目标是用户 id）
 	KindChat = "lark_chat" // 发到群（目标是 chat_id）
+
+	KindCallout = "callout" // 审批通过后的外部调用（目标是调用的名字），由 Dispatcher.Callouts 执行
 )
 
 // Sender 发送 Lark 卡片。idemKey 相同的重复发送只发一次（Lark 的 uuid 参数）。
@@ -29,11 +31,21 @@ type Sender interface {
 	Send(ctx context.Context, kind, target string, card tasktype.RenderedCard, idemKey string) error
 }
 
+// Callouts 执行外部调用，与通知共用投递、退避和放弃的规则。实现见 internal/callout。
+type Callouts interface {
+	// Run 执行一次并记下成功的结果。对方明确拒绝时返回 ErrPermanent，不再重试。
+	Run(ctx context.Context, taskID int64, name string) error
+	// GiveUp 在不再重试时调用：记下失败原因并通知相关的人。
+	GiveUp(ctx context.Context, taskID int64, cause error) error
+}
+
 // Dispatcher 投递 outbox 中的记录。
 type Dispatcher struct {
 	Outbox model.OutboxModel
 	Sender Sender
 	Now    func() time.Time
+
+	Callouts Callouts
 
 	// Inline 为 true 时 Kick 在调用方的 goroutine 里同步投递（测试用）。
 	Inline bool
@@ -98,22 +110,41 @@ func (d *Dispatcher) Deliver(ctx context.Context, id uint64) error {
 	if err != nil {
 		return err
 	}
+	if o.Kind == KindCallout {
+		err := d.Callouts.Run(ctx, int64(o.TaskId), o.Target)
+		if err == nil {
+			return d.Outbox.Done(ctx, id)
+		}
+		dead := d.dead(o, err)
+		if dead {
+			// 先记到任务上再放弃这条记录；中途失败时租约到期会再来一次。
+			if gerr := d.Callouts.GiveUp(ctx, int64(o.TaskId), err); gerr != nil {
+				return errors.Join(err, gerr)
+			}
+		}
+		return d.failed(ctx, o, err, dead)
+	}
 	var card tasktype.RenderedCard
 	if err := json.Unmarshal([]byte(o.Payload), &card); err != nil {
 		return d.Outbox.Failed(ctx, id, "bad payload: "+err.Error(), now, true)
 	}
 	if err := d.Sender.Send(ctx, o.Kind, o.Target, card, o.IdemKey); err != nil {
-		dead := o.Attempts >= maxAttempts || errors.Is(err, ErrPermanent)
-		backoff := time.Minute << min(o.Attempts-1, 9)
-		if backoff > 6*time.Hour {
-			backoff = 6 * time.Hour
-		}
-		if ferr := d.Outbox.Failed(ctx, id, err.Error(), now.Add(backoff), dead); ferr != nil {
-			return ferr
-		}
-		return err
+		return d.failed(ctx, o, err, d.dead(o, err))
 	}
 	return d.Outbox.Done(ctx, id)
+}
+
+func (d *Dispatcher) dead(o *model.Outbox, err error) bool {
+	return o.Attempts >= maxAttempts || errors.Is(err, ErrPermanent)
+}
+
+// failed 记录一次失败并安排下次重试，返回原来的错误。
+func (d *Dispatcher) failed(ctx context.Context, o *model.Outbox, err error, dead bool) error {
+	backoff := min(time.Minute<<min(o.Attempts-1, 9), 6*time.Hour)
+	if ferr := d.Outbox.Failed(ctx, o.Id, err.Error(), d.Now().Add(backoff), dead); ferr != nil {
+		return ferr
+	}
+	return err
 }
 
 // ErrPermanent 表示重试也不会成功（如接收人不存在），直接放弃。

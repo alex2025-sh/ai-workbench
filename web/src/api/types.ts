@@ -46,6 +46,7 @@ export interface ActionOption {
   next_node_name: string;
   launch_json: Bytes; // plugin：PluginLaunch
   disabled_reason: string; // 非空时按钮不可用
+  note_required: boolean; // 必须写原因，如审批流的关闭
 }
 
 /** 点击按钮时交给前端插件的结构，与任务类型的 nodes[].plugin.launch 一致，input 的占位已替换。 */
@@ -75,6 +76,16 @@ export interface TaskForm {
   actions: string[]; // 调用人现在可以在插件里做的动作
   note: string; // 最近一次驳回的原因
   next_assignee: string;
+}
+
+/** 审批通过后外部调用的状态与结果。 */
+export interface CalloutResult {
+  label: string; // 如「VipOps 建单」
+  status: 'pending' | 'succeeded' | 'failed';
+  external_id: string;
+  error: string;
+  uncertain: boolean; // 对方没有明确拒绝，可能已经处理
+  can_retry: boolean;
 }
 
 export interface LinkedTask {
@@ -156,6 +167,7 @@ export interface TaskDetail {
   read_only: boolean;
   transfer_count: number;
   linked: LinkedTask[];
+  callout: CalloutResult | null;
 }
 
 // ---- 任务类型
@@ -212,7 +224,7 @@ export interface TrialSqlResp {
 
 export type SourceKind = 'sql' | 'api' | 'kafka';
 export type FieldType = 'text' | 'number' | 'money' | 'datetime' | 'enum';
-export type ActionKey = 'close' | 'no_response' | 'snooze' | 'link' | 'escalate' | 'transfer' | 'create_task' | 'submit' | 'withdraw' | 'approve' | 'reject';
+export type ActionKey = 'close' | 'no_response' | 'snooze' | 'link' | 'escalate' | 'transfer' | 'create_task' | 'submit' | 'approve' | 'reject';
 
 export interface TTField {
   name: string;
@@ -260,4 +272,5 @@ export interface TaskTypeBody {
   fields: TTField[];
   card: { title: string; fields?: string[] };
   nodes: TTNode[];
+  on_approved?: string; // 审批流：通过后自动调用的外部接口
 }

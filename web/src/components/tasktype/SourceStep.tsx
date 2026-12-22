@@ -210,7 +210,7 @@ export function SourceStep(props: {
                 {approval ? (
                   <>
                     AI 或业务系统推送 <Typography.Text code>op: upsert</Typography.Text> 创建一个待提交的申请，等第一个节点的处理人核对后提交；同一个 key 重复推送会被忽略。
-                    审批流只能由「通过」或「撤回」结束，不接受 <Typography.Text code>op: close</Typography.Text>。
+                    审批流只能由审批通过或处理人关闭来结束，不接受 <Typography.Text code>op: close</Typography.Text>。
                   </>
                 ) : (
                   <>

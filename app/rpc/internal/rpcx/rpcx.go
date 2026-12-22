@@ -182,6 +182,10 @@ func summary(ctx context.Context, s *svc.ServiceContext, def *tasktype.TaskType,
 		}
 		o := &pb.ActionOption{Key: a, Label: ActionLabels[a]}
 		switch a {
+		case tasktype.ActionClose:
+			if def.Approval() { // 不申请了，不是「已处理」
+				o.Label, o.NoteRequired = "关闭", true
+			}
 		case tasktype.ActionSnooze:
 			for _, d := range node.SnoozeOptions() {
 				if v, err := tasktype.ParseDuration(d); err == nil {
@@ -230,6 +234,7 @@ func Detail(ctx context.Context, s *svc.ServiceContext, t *task.Task, c Caller) 
 	if out.Linked, err = linkedPB(ctx, s, t, c); err != nil {
 		return nil, err
 	}
+	out.Callout = calloutPB(s, t, c)
 	visited := map[string]bool{t.NodeID: true}
 	for _, h := range hist {
 		if h.Kind == string(task.EvTransfer) {

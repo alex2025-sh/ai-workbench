@@ -34,3 +34,9 @@ func (s *CatalogServiceServer) ListRelations(ctx context.Context, in *pb.Empty) 
 	l := catalogservicelogic.NewListRelationsLogic(ctx, s.svcCtx)
 	return l.ListRelations(in)
 }
+
+// 审批通过后可以调用的外部接口（任务类型的 on_approved）
+func (s *CatalogServiceServer) ListCallouts(ctx context.Context, in *pb.Empty) (*pb.NameList, error) {
+	l := catalogservicelogic.NewListCalloutsLogic(ctx, s.svcCtx)
+	return l.ListCallouts(in)
+}

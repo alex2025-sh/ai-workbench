@@ -27,6 +27,8 @@ export const taskApi = {
     call<TaskSummary>('task/act', req),
   /** 从任务发起关联的审批流任务，直接提交到审批节点。 */
   createLinked: (req: { id: string; fields_json: string; expect_node?: string }) => call<TaskSummary>('task/create_linked', req),
+  /** 原样重试审批通过后失败的外部调用。 */
+  retryCallout: (id: string) => call<TaskSummary>('task/retry_callout', { id }),
   /** 前端插件的表单内容。 */
   form: (id: string) => call<TaskForm>('task/form', { id }),
   claim: (id: string) => call<TaskSummary>('task/claim', { id }),
@@ -54,4 +56,5 @@ export const taskTypeApi = {
 export const catalogApi = {
   datasources: () => call<{ names: string[] }>('catalog/datasources', {}),
   relations: () => call<{ names: string[] }>('catalog/relations', {}),
+  callouts: () => call<{ names: string[] }>('catalog/callouts', {}),
 };

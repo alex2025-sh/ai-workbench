@@ -1,8 +1,8 @@
-# VIP 礼物申请（审批流）：RM 填写并提交 → COE 审批，通过后任务完结。
-# 任务本身就是申请记录，不另建业务表，也不调用业务系统。两种来源：
+# VIP 礼物申请（审批流）：RM 填写并提交 → COE 审批，通过后任务完结，并自动在 VipOps 建单。
+# 任务本身就是申请记录，不另建业务表；建单结果记在任务上。两种来源：
 #   - 从别的任务发起（见 vip_moment 的 create_task）：RM 提交后直接到 COE；
 #   - AI 或业务系统经 IngestService.Push 推送：停在 RM 节点，RM 核对后提交。
-# 审批流只能由「通过」或「撤回」完结：不接受推送 close，内置动作只能启用 transfer。
+# 审批流不接受推送 close；内置动作只能启用 transfer，提交节点还可以启用 close。
 key: vip_gift
 namespace: cs_vip
 name: VIP 礼物申请
@@ -10,6 +10,8 @@ description: RM 为 VIP 客户申请礼物，由 COE 审批。
 priority: P1
 
 source: { kind: api }
+
+on_approved: vipops.create_gift_job   # 适配器见 integrations/vipops
 
 fields:
   - { name: uid, label: 用户 UID, required: true }
@@ -34,7 +36,7 @@ nodes:
   - id: rm
     name: RM 申请
     assignee: { kind: relation, relation: vip_rm, field: uid, fallback: lead@example.com }
-    actions: [submit, withdraw, transfer]
+    actions: [submit, close, transfer]   # close：不申请了，必须写原因；提交给 COE 后不能关闭
     plugin:
       label: 核对并提交
       launch:

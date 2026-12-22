@@ -47,7 +47,7 @@ func (s *TaskServiceServer) StartProcessing(ctx context.Context, in *pb.TaskIdRe
 	return l.StartProcessing(in)
 }
 
-// 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、withdraw、approve、reject（link 在前端打开，不经过后端）
+// 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、approve、reject（link 在前端打开，不经过后端）
 func (s *TaskServiceServer) ActTask(ctx context.Context, in *pb.ActTaskReq) (*pb.TaskSummary, error) {
 	l := taskservicelogic.NewActTaskLogic(ctx, s.svcCtx)
 	return l.ActTask(in)
@@ -63,6 +63,12 @@ func (s *TaskServiceServer) CreateLinkedTask(ctx context.Context, in *pb.CreateL
 func (s *TaskServiceServer) GetTaskForm(ctx context.Context, in *pb.TaskIdReq) (*pb.TaskForm, error) {
 	l := taskservicelogic.NewGetTaskFormLogic(ctx, s.svcCtx)
 	return l.GetTaskForm(in)
+}
+
+// 原样重试审批通过后失败的外部调用（最后一级审批人或 task.admin）
+func (s *TaskServiceServer) RetryCallout(ctx context.Context, in *pb.TaskIdReq) (*pb.TaskSummary, error) {
+	l := taskservicelogic.NewRetryCalloutLogic(ctx, s.svcCtx)
+	return l.RetryCallout(in)
 }
 
 // 转交：同一节点内交给另一个人，或放回待认领（只限认领节点）。处理人（节点启用了 transfer）或 task.admin，必须写原因

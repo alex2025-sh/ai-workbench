@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alex2025-sh/ai-workbench/integrations/vipops"
 	"github.com/alex2025-sh/ai-workbench/internal/pkg/testdb"
 	"github.com/alex2025-sh/ai-workbench/internal/tasktype"
 )
@@ -18,6 +20,7 @@ type TestEnv struct {
 	*Services
 	Platform string // 平台库 DSN
 	Biz      string // 业务库 DSN
+	VipOps   *vipops.Mock
 	clock    struct {
 		sync.Mutex
 		now time.Time
@@ -49,7 +52,11 @@ func NewTestEnv(t *testing.T) *TestEnv {
 	t.Helper()
 	e := &TestEnv{Platform: testdb.New(t, "deploy/sql/*.sql"), Biz: testdb.New(t, "deploy/mock/appeal.sql")}
 	e.clock.now = time.Now().Truncate(time.Second)
+	e.VipOps = &vipops.Mock{}
+	srv := httptest.NewServer(e.VipOps)
+	t.Cleanup(srv.Close)
 	s, err := Build(Config{
+		VipOps:     vipops.Config{BaseURL: srv.URL},
 		DataSource: e.Platform, Datasources: map[string]string{"appeal_ro": e.Biz},
 		RelationsFile: RepoFile("deploy/mock/vip_rm.yaml"), PermissionsFile: RepoFile("deploy/mock/permissions.yaml"),
 		WebBase: "http://wb.local",

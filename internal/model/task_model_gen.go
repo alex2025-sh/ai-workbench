@@ -44,14 +44,14 @@ type (
 		BizKey      string         `db:"biz_key"`      // 数据源给出的 key
 		TrackKey    sql.NullString `db:"track_key"`    // 跟踪中 = biz_key，否则 NULL；同一类型同一 key 只有一个跟踪中的任务
 		Fields      string         `db:"fields"`       // 业务字段，数据源每次出现时刷新
-		Ext         sql.NullString `db:"ext"`          // 扩展信息：关联任务、审批流的提交人、是否由 AI 创建
+		Ext         sql.NullString `db:"ext"`          // 扩展信息：关联任务、审批流的提交人、是否由 AI 创建、通过后外部调用的结果
 		NodeId      string         `db:"node_id"`      // 当前人工节点
 		Status      int64          `db:"status"`       // -1 unassigned / 0 pending / 1 processing / 2 snoozed / 3 solved
 		Priority    int64          `db:"priority"`     // 0 P0 ... 3 P3
 		AssigneeId  string         `db:"assignee_id"`  // 当前处理人；待认领时为空
 		SnoozeUntil sql.NullTime   `db:"snooze_until"`
 		RemindAt    sql.NullTime   `db:"remind_at"`  // 待认领时再次提醒群的时间（节点配置了 remind_after），提醒一次后清空
-		Resolution  string         `db:"resolution"` // handled / no_response / auto_closed / approved / withdrawn
+		Resolution  string         `db:"resolution"` // handled / no_response / auto_closed / approved / closed
 		SourceAt    int64          `db:"source_at"`  // 推送来源的 occurred_at（毫秒），丢弃更旧的消息
 		Version     int64          `db:"version"`    // 每次状态转移加一
 		ClosedAt    sql.NullTime   `db:"closed_at"`

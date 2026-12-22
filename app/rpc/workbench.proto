@@ -65,7 +65,7 @@ service TaskService {
   // 开始处理
   rpc StartProcessing(TaskIdReq) returns (TaskSummary); // POST /byai_platform/api/v1/task/start
 
-  // 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、withdraw、approve、reject（link 在前端打开，不经过后端）
+  // 节点动作：close、no_response、snooze、escalate，以及审批流的 submit、approve、reject（link 在前端打开，不经过后端）
   rpc ActTask(ActTaskReq) returns (TaskSummary); // POST /byai_platform/api/v1/task/act
 
   // 从任务发起一个关联的审批流任务（节点启用了 create_task）。处理人发起时直接提交到审批节点；
@@ -74,6 +74,9 @@ service TaskService {
 
   // 前端插件的表单内容：发起时是新任务的字段与默认值，提交、审批时是当前任务的内容
   rpc GetTaskForm(TaskIdReq) returns (TaskForm); // POST /byai_platform/api/v1/task/form
+
+  // 原样重试审批通过后失败的外部调用（最后一级审批人或 task.admin）
+  rpc RetryCallout(TaskIdReq) returns (TaskSummary); // POST /byai_platform/api/v1/task/retry_callout
 
   // 转交：同一节点内交给另一个人，或放回待认领（只限认领节点）。处理人（节点启用了 transfer）或 task.admin，必须写原因
   rpc TransferTask(TransferTaskReq) returns (TaskSummary); // POST /byai_platform/api/v1/task/transfer
@@ -88,6 +91,8 @@ service CatalogService {
   rpc ListDatasources(Empty) returns (NameList); // POST /byai_platform/api/v1/catalog/datasources
   // 可用的业务关系（如 vip_rm）
   rpc ListRelations(Empty) returns (NameList); // POST /byai_platform/api/v1/catalog/relations
+  // 审批通过后可以调用的外部接口（任务类型的 on_approved）
+  rpc ListCallouts(Empty) returns (NameList); // POST /byai_platform/api/v1/catalog/callouts
 }
 
 // API 推送来源；Kafka 来源由平台消费固定 topic 后调用同一套逻辑
@@ -278,6 +283,7 @@ message ActionOption {
   // plugin：点击后交给前端插件的结构 {pluginKey, input, requiresAiTarget, eventPolicies}，字段占位已替换
   bytes launch_json = 6;
   string disabled_reason = 7;    // 非空时按钮不可用，如已有进行中的申请
+  bool note_required = 8;        // 必须写原因，如审批流的关闭
 }
 
 message TaskSummary {
@@ -361,11 +367,12 @@ message TaskDetail {
   bool read_only = 8;        // 经手人只能查看
   int32 transfer_count = 9;  // 转交次数
   repeated LinkedTask linked = 10;
+  CalloutResult callout = 11;  // 审批通过后的外部调用；没有时为空
 }
 
 message ActTaskReq {
   int64 id = 1;
-  string action = 2;     // close / no_response / snooze / escalate / submit / withdraw / approve / reject
+  string action = 2;     // close / no_response / snooze / escalate / submit / approve / reject
   int64 snooze_ms = 3;   // snooze：必须是节点配置的选项之一
   string note = 4;
   string expect_node = 5;  // 调用人看到的节点；任务已离开该节点时拒绝，避免误操作
@@ -395,9 +402,19 @@ message TaskForm {
   int64 version = 3;
   string title = 4;             // 任务类型名，如「VIP 礼物申请」
   repeated FormField fields = 5;
-  repeated string actions = 6;  // 调用人现在可以在插件里做的动作：create_task / submit / withdraw / approve / reject
+  repeated string actions = 6;  // 调用人现在可以在插件里做的动作：create_task / submit / approve / reject
   string note = 7;              // 最近一次驳回的原因
   string next_assignee = 8;     // 提交后交给谁的文字说明
+}
+
+// 审批通过后外部调用的状态与结果
+message CalloutResult {
+  string label = 1;        // 如「VipOps 建单」
+  string status = 2;       // pending（含自动重试）/ succeeded / failed
+  string external_id = 3;  // 对方返回的单号
+  string error = 4;
+  bool uncertain = 5;      // failed：对方没有明确拒绝，可能已经处理，重新申请前要先核对
+  bool can_retry = 6;
 }
 
 // 关联任务。没有权限打开的也会列出标题与状态，让审批人知道申请从哪里来。

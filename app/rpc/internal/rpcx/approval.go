@@ -161,3 +161,13 @@ func linkedPB(ctx context.Context, s *svc.ServiceContext, t *task.Task, c Caller
 	}
 	return out, nil
 }
+
+// calloutPB 组装审批通过后外部调用的结果。
+func calloutPB(s *svc.ServiceContext, t *task.Task, c Caller) *pb.CalloutResult {
+	r := t.Ext.Callout
+	if r == nil {
+		return nil
+	}
+	return &pb.CalloutResult{Label: s.Callouts.Label(r.Name), Status: r.Status, ExternalId: r.ExternalID, Error: r.Error, Uncertain: r.Uncertain,
+		CanRetry: r.Status == task.CalloutFailed && (c.Admin || c.User == t.AssigneeID)}
+}

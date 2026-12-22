@@ -10,6 +10,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ApiError, decodeJson } from '../api/client';
 import { taskApi } from '../api/services';
 import type { HistoryItem, TaskDetail as Detail, TaskPriority } from '../api/types';
+import { CalloutCard } from '../components/CalloutCard';
 import { ChainCanvas } from '../components/ChainCanvas';
 import { LinkedTasks } from '../components/LinkedTasks';
 import { TaskActions } from '../components/TaskActions';
@@ -21,11 +22,12 @@ const priorities: TaskPriority[] = ['TASK_PRIORITY_P0', 'TASK_PRIORITY_P1', 'TAS
 // 进入节点时处理人是怎么选出来的（assign.Target.By）
 const assignedBy: Record<string, string> = { creator: '（发起人）', submitter: '（上次提交的人）', relation: '（业务关系）', fallback: '（业务关系查不到，兜底人）', random: '（随机）' };
 
-function historyText(h: HistoryItem): string {
+function historyText(h: HistoryItem, approval: boolean): string {
   const d = decodeJson<Record<string, unknown>>(h.detail_json) ?? {};
-  const parts = [historyLabel[h.kind] ?? h.kind];
+  const parts = [h.kind === 'close' && approval ? '关闭' : historyLabel[h.kind] ?? h.kind];
   if (h.kind === 'snooze' && d.snooze_until) parts.push(`至 ${fmtTime(String(d.snooze_until))}`);
   if (h.kind === 'escalate') parts.push(`离开「${h.node_name}」`);
+  if (h.kind === 'callout_done') parts.push(String(d.external_id));
   if (h.kind === 'create_task') parts.push(`#${d.task_id}`);
   if (h.kind === 'transferred') parts.push(d.to ? `${d.from || '待认领'} → ${d.to}` : `${d.from}，放回待认领`);
   if (h.kind === 'priority') parts.push(`P${d.from} → P${d.to}`);
@@ -155,14 +157,15 @@ export default function TaskDetail() {
                 </Space>
               )}
             </Card>
+            {d.callout && <CalloutCard taskId={t.id} result={d.callout} onChanged={load} />}
             <LinkedTasks items={d.linked} />
             <Card size="small" title="处理历史">
               <Timeline
                 items={d.history.map((h) => ({
-                  color: ['gone', 'close', 'no_response', 'approve', 'withdraw'].includes(h.kind) ? 'green' : h.kind === 'reject' ? 'red' : h.kind === 'escalate' ? 'orange' : 'blue',
+                  color: ['gone', 'close', 'no_response', 'approve', 'callout_done'].includes(h.kind) ? 'green' : ['reject', 'callout_failed'].includes(h.kind) ? 'red' : h.kind === 'escalate' ? 'orange' : 'blue',
                   children: (
                     <div>
-                      <div>{historyText(h)}</div>
+                      <div>{historyText(h, d.nodes.some((n) => n.actions.includes('submit')))}</div>
                       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                         {fmtTime(h.at, 'MM-DD HH:mm')} · {h.actor}
                       </Typography.Text>

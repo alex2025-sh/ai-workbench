@@ -40,9 +40,9 @@ type (
 	Outbox struct {
 		Id        uint64    `db:"id"`
 		TaskId    uint64    `db:"task_id"`
-		Kind      string    `db:"kind"`    // lark_user
-		Target    string    `db:"target"`  // 接收人（用户 id）
-		Payload   string    `db:"payload"` // 渲染好的卡片
+		Kind      string    `db:"kind"`    // lark_user / lark_chat / callout
+		Target    string    `db:"target"`  // 接收人（用户 id）、群 chat_id，或外部调用的名字
+		Payload   string    `db:"payload"` // 渲染好的卡片；callout 为空对象，执行时读任务
 		IdemKey   string    `db:"idem_key"`
 		Status    int64     `db:"status"` // 0 待投递 / 1 已投递 / 2 放弃
 		Attempts  int64     `db:"attempts"`

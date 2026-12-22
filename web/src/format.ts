@@ -39,7 +39,7 @@ export const resolutionLabel: Record<string, string> = {
   no_response: '无需处理',
   auto_closed: '自动关闭',
   approved: '已通过',
-  withdrawn: '已撤回',
+  closed: '已关闭',
 };
 
 /** 动作的中文名（历史记录用）。 */
@@ -53,9 +53,11 @@ export const historyLabel: Record<string, string> = {
   escalate: '升级',
   create_task: '发起关联任务',
   submit: '提交审批',
-  withdraw: '撤回',
   approve: '通过',
   reject: '驳回',
+  callout_done: '建单成功',
+  callout_failed: '建单失败',
+  callout_retry: '重试建单',
   woke: '推迟到期',
   reminded: '无人认领，再次提醒群',
   gone: '数据源中消失，自动关闭',
