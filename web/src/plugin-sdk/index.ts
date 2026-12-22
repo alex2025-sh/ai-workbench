@@ -21,6 +21,16 @@ export interface ObjectEvent {
   at: string;
 }
 
+/** 一张可能重复的其他申请。 */
+export interface SimilarObject {
+  id: string;
+  statusLabel: string;
+  ownerId: string;
+  /** 重复的内容，直接展示。 */
+  matched: string[];
+  createdAt: string;
+}
+
 /** 插件单据。phase 是平台统一的阶段，status 是业务自己的状态，只用来展示。 */
 export interface ObjectView<T = unknown> {
   ref: ObjectRef;
@@ -41,6 +51,8 @@ export interface ObjectView<T = unknown> {
   createdAt: string;
   updatedAt: string;
   history: ObjectEvent[];
+  /** 可能重复的其他申请，只在还没建单时有；只提示，不拦截。 */
+  similar: SimilarObject[];
 }
 
 /** 服务端求好的绑定参数。editable 为 false 时只读，改了也不会生效。 */

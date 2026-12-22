@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alex2025-sh/ai-workbench/internal/directory"
+	"github.com/alex2025-sh/ai-workbench/internal/model"
 	"github.com/alex2025-sh/ai-workbench/internal/task"
 	"github.com/alex2025-sh/ai-workbench/internal/tasktype"
 )
@@ -233,5 +235,49 @@ func TestInlineReviewMustGoBack(t *testing.T) {
 	}
 	if is := s.Issues(def("close")); len(is) != 1 || is[0].Path != "nodes.1.plugins" || !strings.Contains(is[0].Message, "RM 申请") {
 		t.Fatalf("rejected: close: %v", is)
+	}
+}
+
+// 申请单只有一级审批：第一次通过就执行，所以不能把后面的节点也配成审批。已发布的旧配置在运行时同样被拒绝。
+func TestOneReviewLevelOnly(t *testing.T) {
+	s, err := New(nil, nil, nil, nil, nil, Plugin{Manifest: giftManifest(t), Requester: stubRequester{}, Reader: stubReader{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := func(approved string) []tasktype.NodePlugin {
+		return []tasktype.NodePlugin{{Plugin: "gift", Actions: []string{"gift.approve", "gift.reject"}, On: map[string]string{"approved": approved, "rejected": "close"}}}
+	}
+	def := &tasktype.TaskType{Key: "vip_gift_request", Nodes: []tasktype.Node{
+		{ID: "a", Name: "一级", Plugins: review("next")}, {ID: "m", Name: "登记"}, {ID: "b", Name: "二级", Plugins: review("close")}}}
+	if is := s.Issues(def); len(is) != 1 || is[0].Path != "nodes.0.plugins.0.on" || !strings.Contains(is[0].Message, "二级") {
+		t.Fatalf("two levels: %v", is)
+	}
+	// 运行时：任务停在一级节点上，由有资格的人处理
+	o := &model.PluginObject{PluginKey: "gift", Status: StatusPendingReview, OwnerId: "rm", Data: `{}`}
+	flow := &source{def: def, node: def.Nodes[0], task: &task.Task{NodeID: "a", AssigneeID: "coe", Status: task.TaskStatusPending}}
+	s.Authz = directory.StaticPermissions{"coe": {"plugin.gift.review"}}
+	can := func(key string) error {
+		a, _ := s.Manifest("gift").Action(key)
+		return s.allowed(context.Background(), rules[a.Handler], a, o, flow, nil, Caller{User: "coe"})
+	}
+	if err := can("gift.approve"); !errors.Is(err, task.ErrState) {
+		t.Fatalf("approve on the first of two levels: %v", err)
+	}
+	if err := can("gift.reject"); err != nil { // 仍可以驳回，不会卡住
+		t.Fatalf("reject: %v", err)
+	}
+	// 升级给上级、由上级审批仍是一级审批；通过后进入不审批的节点也可以
+	def.Nodes[0].Plugins = review("close")
+	flow.node = def.Nodes[0]
+	if is := s.Issues(def); len(is) != 0 {
+		t.Fatalf("one level: %v", is)
+	}
+	if err := can("gift.approve"); err != nil {
+		t.Fatal(err)
+	}
+	// 没有接入权限校验时，声明了权限的动作一律拒绝
+	s.Authz = nil
+	if err := can("gift.approve"); err == nil {
+		t.Fatal("approved without an authorizer")
 	}
 }

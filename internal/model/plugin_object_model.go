@@ -23,6 +23,10 @@ type (
 		LatestByTask(ctx context.Context, pluginKey string, taskID uint64) (*PluginObject, error)
 		// OpenByOrigin 返回从这个任务发起、还没有结束（进行中或已驳回）的最新单据，不分插件。
 		OpenByOrigin(ctx context.Context, taskID uint64) (*PluginObject, error)
+		// OpenByFlow 返回审批任务是这个任务、还没有结束的单据，不分插件。
+		OpenByFlow(ctx context.Context, taskID uint64) (*PluginObject, error)
+		// Similar 返回同一插件里与 o 有相同重复依据（data.repeat_keys）、进行中或已执行、since 之后有过变化的其他单据，新的在前。
+		Similar(ctx context.Context, o *PluginObject, keys []string, since time.Time, limit int) ([]*PluginObject, error)
 		// List 返回单据列表，新的在前。
 		List(ctx context.Context, f PluginObjectFilter) ([]*PluginObject, error)
 		// DueSync 返回到期待处理的单据 id。
@@ -83,6 +87,25 @@ func (m *customPluginObjectModel) LatestByTask(ctx context.Context, pluginKey st
 
 func (m *customPluginObjectModel) OpenByOrigin(ctx context.Context, taskID uint64) (*PluginObject, error) {
 	return m.one(ctx, fmt.Sprintf("select %s from %s where `origin_task_id` = ? and `phase` in (1, 2) order by `id` desc limit 1", pluginObjectRows, m.table), taskID)
+}
+
+func (m *customPluginObjectModel) OpenByFlow(ctx context.Context, taskID uint64) (*PluginObject, error) {
+	return m.one(ctx, fmt.Sprintf("select %s from %s where `flow_task_id` = ? and `phase` in (1, 2) order by `id` desc limit 1", pluginObjectRows, m.table), taskID)
+}
+
+func (m *customPluginObjectModel) Similar(ctx context.Context, o *PluginObject, keys []string, since time.Time, limit int) ([]*PluginObject, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	args := []any{o.PluginKey, o.ObjectType, o.Id, since}
+	for _, k := range keys {
+		args = append(args, k)
+	}
+	match := strings.TrimSuffix(strings.Repeat("json_contains(`data`, json_quote(?), '$.repeat_keys') or ", len(keys)), " or ")
+	var out []*PluginObject
+	q := fmt.Sprintf("select %s from %s where `plugin_key` = ? and `object_type` = ? and `id` <> ? and `updated_at` >= ? and `phase` in (1, 3, 4) and (%s) order by `id` desc limit ?",
+		pluginObjectRows, m.table, match)
+	return out, m.conn.QueryRowsCtx(ctx, &out, q, append(args, limit)...)
 }
 
 func (m *customPluginObjectModel) List(ctx context.Context, f PluginObjectFilter) ([]*PluginObject, error) {

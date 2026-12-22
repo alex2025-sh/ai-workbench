@@ -318,5 +318,8 @@ func Object(v *plugin.ObjectView) *pb.ObjectView {
 	for _, e := range v.History {
 		out.History = append(out.History, &pb.ObjectEvent{Action: e.Action, Label: e.Label, Actor: e.Actor, Note: e.Note, At: e.At.UnixMilli()})
 	}
+	for _, s := range v.Similar {
+		out.Similar = append(out.Similar, &pb.SimilarObject{Id: s.ID, StatusLabel: s.StatusLabel, OwnerId: s.Owner, Matched: s.Matched, CreatedAt: s.At.UnixMilli()})
+	}
 	return out
 }

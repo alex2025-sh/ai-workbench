@@ -22,6 +22,7 @@ function toObject<T>(o: PbObjectView): ObjectView<T> {
     createdAt: o.created_at,
     updatedAt: o.updated_at,
     history: o.history,
+    similar: (o.similar ?? []).map((s) => ({ id: s.id, statusLabel: s.status_label, ownerId: s.owner_id, matched: s.matched, createdAt: s.created_at })),
   };
 }
 

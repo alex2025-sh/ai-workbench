@@ -61,7 +61,7 @@ internal/pkg/      cursor（分页游标）、yamljson（YAML 1.2 转 JSON）、
 - **任务状态取值对齐 Morning Brief**：`TaskStatusUnassigned=-1`、`Pending=0`、`Processing=1`、`Snoozed=2`、`Solved=3`，`>= Solved` 即终态。命名一律用 task。
 - **优先级** `TaskPriorityP0..P3`（0 最紧急），新任务取任务类型的 `priority`。
 - **流程只有线性的人工节点链**：start → 节点 → end；`escalate` 进入下一个节点，`close` / `no_response` 结束。不加条件、定时、并行、环等节点，时间类规则写成数据源 SQL 的时间窗口。
-- **插件**：平台代码（`internal/plugin`、`web/src/plugin-host`、`web/src/plugin-sdk`）不出现任何具体业务；接入新业务只加目录和登记，不加接口、不加表。任务走向多了 `back`，只能由插件动作触发。
+- **插件**：平台代码（`internal/plugin`、`web/src/plugin-host`、`web/src/plugin-sdk`）不出现任何具体业务；接入新业务只加目录和登记，不加接口、不加表。申请单只有一级审批，申请人和提交人不能审批自己的申请，审批资格由清单里动作的 `permission` 声明。任务走向多了 `back`，只能由插件动作触发。
 - **分配只有四种**：`relation`（业务关系查人，查不到交给兜底人）、`pool`（一批人中随机）、`field`（业务字段里写的人，如申请人）、`claim`（通知到 Lark 群，任何人认领，先到先得；可配置无人认领时再提醒一次群）。新方式实现 `assign.Resolver` 并注册，不加团队与成员管理。
 - **单人决策**：每个节点只由一个人决策；待认领的任务先认领再处理。升级换节点，转交（`transfer`，必须写原因）在同一节点内换人或放回待认领。
 - **节点 id 不让业务填**：前端自动生成且不展示；任务行记录节点 id，所以发布后不改 id。

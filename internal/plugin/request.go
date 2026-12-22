@@ -53,7 +53,7 @@ const (
 
 var systemLabels = map[string]string{sysDispatched: "业务方已建单", sysRefused: "业务方拒绝建单", sysFinished: "执行结束"}
 
-func (s *Service) allowed(r rule, a Action, o *model.PluginObject, flow, origin *source, c Caller) error {
+func (s *Service) allowed(ctx context.Context, r rule, a Action, o *model.PluginObject, flow, origin *source, c Caller) error {
 	if !slices.Contains(r.from, o.Status) {
 		return fmt.Errorf("%w: the request is %s", task.ErrState, o.Status)
 	}
@@ -65,8 +65,15 @@ func (s *Service) allowed(r rule, a Action, o *model.PluginObject, flow, origin 
 		if err := flow.handling(c); err != nil {
 			return err
 		}
-		_, err := s.enabled(flow.node, a.Key)
-		return err
+		if _, err := s.enabled(flow.node, a.Key); err != nil {
+			return err
+		}
+		if a.Handler == HandlerApprove {
+			if n, ok := s.reviewedAgain(flow.def, flow.node, o.PluginKey); ok {
+				return &blocked{msg: fmt.Sprintf("流程配置有误：「%s」后会立即执行，不会再经过「%s」。需要 Admin 修改后重新发布", a.Label, n.Name)}
+			}
+		}
+		return s.canReview(ctx, a, o, c.User)
 	case byOwnerOrOrigin:
 		if o.OwnerId == c.User {
 			return nil
@@ -164,7 +171,7 @@ func (s *Service) submit(ctx context.Context, c Caller, e *entry, a Action, in I
 
 	obj := &model.PluginObject{PluginKey: e.m.Key, PluginVersion: e.m.Version, ObjectType: e.m.Object.Type, ObjectId: id, OwnerId: c.User,
 		Phase: int64(PhaseInProgress), Status: StatusPendingReview, Revision: 1, Version: 1, OriginTaskId: uint64(src.task.ID),
-		Data: encode(Data{Form: form, Locked: locked})}
+		Data: encode(Data{Form: form, Locked: locked, Submitter: c.User, RepeatKeys: repeatKeys(e, form, s.Now())})}
 	err = s.tx(ctx, func(ctx context.Context, session sqlx.Session, kick *[]uint64) error {
 		// 先锁来源任务：同一个任务上的并发提交在这里排队，后到的会看到已有申请。
 		_, ids, err := s.Tasks.DoTx(ctx, session, src.task.ID, move)
@@ -225,7 +232,7 @@ func (s *Service) decide(ctx context.Context, c Caller, e *entry, a Action, in I
 	if err != nil {
 		return 0, err
 	}
-	if err := s.allowed(r, a, seen, flow, origin, c); err != nil {
+	if err := s.allowed(ctx, r, a, seen, flow, origin, c); err != nil {
 		return 0, err
 	}
 	if in.ExpectRevision != seen.Revision {
@@ -351,6 +358,12 @@ func (s *Service) decide(ctx context.Context, c Caller, e *entry, a Action, in I
 			}
 		}
 		data.Form, data.Note = form, note
+		if a.Handler == HandlerResubmit {
+			data.Submitter = c.User
+		}
+		if r.form {
+			data.RepeatKeys = repeatKeys(e, form, s.Now())
+		}
 		o.Data = encode(data)
 		o.NextSyncAt = nullTime(zero)
 		result := resultDone
@@ -503,9 +516,75 @@ func ends(ev task.Event) bool {
 	return ev.Kind == task.EvPlugin && ev.Move == tasktype.MoveClose
 }
 
-// Guard 阻止在还有未结束（进行中或已驳回）的单据时完结发起它的任务。由 task.Store 在锁住任务行之后调用，
-// 与提交申请互斥（提交也先锁原任务）。单据自己推动的完结（如发放成功后 succeeded: close）不受限制。
+// denied 是「这个人不能做」，原因直接显示给用户。
+type denied struct{ msg string }
+
+func (d *denied) Error() string { return d.msg }
+func (d *denied) Unwrap() error { return task.ErrForbidden }
+
+// Guard 是任务事件的前置检查，由 task.Store 在锁住任务行之后调用。
 func (s *Service) Guard(ctx context.Context, session sqlx.Session, t *task.Task, ev task.Event) error {
+	switch {
+	case ev.Kind == task.EvClaim:
+		return s.guardReviewer(ctx, session, t, ev.Actor)
+	case ev.Kind == task.EvTransfer && ev.Assignee != "":
+		return s.guardReviewer(ctx, session, t, ev.Assignee)
+	}
+	return s.guardClose(ctx, session, t, ev)
+}
+
+// guardReviewer 阻止不能审批的人认领或接手审批中的任务，否则任务会停在一个什么都做不了的人手里。
+func (s *Service) guardReviewer(ctx context.Context, session sqlx.Session, t *task.Task, user string) error {
+	o, err := s.objects.WithSession(session).OpenByFlow(ctx, uint64(t.ID))
+	if errors.Is(err, model.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	e := s.plugins[o.PluginKey]
+	if e == nil || !slices.Contains(rules[HandlerApprove].from, o.Status) {
+		return nil
+	}
+	def, err := s.Types.Load(ctx, t.TaskType, t.TypeVersion)
+	if err != nil {
+		return err
+	}
+	n, _, ok := def.Node(t.NodeID)
+	if !ok || !s.handles(n, o.PluginKey, HandlerApprove) { // 同一任务里审批，但任务不在审批节点上
+		return nil
+	}
+	a, _ := e.m.byHandler(HandlerApprove)
+	return s.canReview(ctx, a, o, user)
+}
+
+// canReview 校验 user 能不能审批这张单据：不能审批自己申请或提交的，且要有动作声明的权限。
+func (s *Service) canReview(ctx context.Context, a Action, o *model.PluginObject, user string) error {
+	data, err := decodeData(o)
+	if err != nil {
+		return err
+	}
+	if user == o.OwnerId || user == data.Submitter {
+		return &denied{msg: "不能审批自己提交的申请，请交给其他审批人"}
+	}
+	if a.Permission == "" {
+		return nil
+	}
+	ok := false
+	if s.Authz != nil {
+		if ok, err = s.Authz.Allowed(ctx, user, a.Permission); err != nil {
+			return err
+		}
+	}
+	if !ok {
+		return &denied{msg: fmt.Sprintf("%s 没有审批权限（%s）", user, a.Permission)}
+	}
+	return nil
+}
+
+// guardClose 阻止在还有未结束（进行中或已驳回）的单据时完结发起它的任务。
+// 检查时任务行已锁住，与提交申请互斥（提交也先锁原任务）。单据自己推动的完结（如发放成功后 succeeded: close）不受限制。
+func (s *Service) guardClose(ctx context.Context, session sqlx.Session, t *task.Task, ev task.Event) error {
 	if !ends(ev) {
 		return nil
 	}

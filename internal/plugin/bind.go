@@ -80,6 +80,7 @@ func (s *Service) Issues(t *tasktype.TaskType) []tasktype.Issue {
 	}
 	out = append(out, s.flowIssues(t)...)
 	out = append(out, s.inlineIssues(t)...)
+	out = append(out, s.levelIssues(t)...)
 	slices.SortStableFunc(out, func(a, b tasktype.Issue) int { return strings.Compare(a.Path, b.Path) })
 	return out
 }
@@ -166,6 +167,40 @@ func (s *Service) enabled(n tasktype.Node, key string) (tasktype.NodePlugin, err
 		return np, fmt.Errorf("%w: %w", task.ErrState, ErrMisconfigured)
 	}
 	return np, nil
+}
+
+// reviewedAgain 报告节点上「通过」之后，任务是否还会走到另一个启用了「通过」的节点，并返回那个节点。
+// 申请单只有一级审批：第一次通过就去业务方执行，后面的审批节点不会起作用。
+func (s *Service) reviewedAgain(t *tasktype.TaskType, n tasktype.Node, key string) (tasktype.Node, bool) {
+	np, _ := pluginOn(n, key)
+	a, ok := s.plugins[key].m.byHandler(HandlerApprove)
+	if !ok || np.On[a.Outcome] != tasktype.MoveNext {
+		return tasktype.Node{}, false
+	}
+	for next, ok := t.Next(n.ID); ok; next, ok = t.Next(next.ID) {
+		if s.handles(next, key, HandlerApprove) {
+			return next, true
+		}
+	}
+	return tasktype.Node{}, false
+}
+
+// levelIssues 拒绝把审批配成多级：看起来有两级，实际第一级通过就已经执行。
+func (s *Service) levelIssues(t *tasktype.TaskType) []tasktype.Issue {
+	var out []tasktype.Issue
+	for i, n := range t.Nodes {
+		for j, np := range n.Plugins {
+			if !s.handles(n, np.Plugin, HandlerApprove) {
+				continue
+			}
+			if next, ok := s.reviewedAgain(t, n, np.Plugin); ok {
+				m := s.plugins[np.Plugin].m
+				out = append(out, tasktype.Issue{Path: fmt.Sprintf("nodes.%d.plugins.%d.on", i, j),
+					Message: fmt.Sprintf("「%s」目前只支持一级审批：在「%s」通过后会立即执行，不会等「%s」审批", m.Object.Name, n.Name, next.Name)})
+			}
+		}
+	}
+	return out
 }
 
 // inlineIssues 校验「同一任务里审批」的配置：发起节点提交后进入下一个节点、且那个节点负责通过时，
